@@ -116,7 +116,7 @@ Check it with `gcloud scheduler jobs run foto-log-index-tick --project=foto-log-
 | Static IPv4 | `foto-log-ip`: `136.81.16.163` |
 | Static IPv6 | `foto-log-ipv6`: `2600:1901:0:461c::` |
 | Serverless NEG | `foto-log-web-neg` (us-central1 → Cloud Run `foto-log-web`) |
-| Backend service | `foto-log-web-be` (EXTERNAL_MANAGED, CDN off) |
+| Backend service | `foto-log-web-be` (EXTERNAL_MANAGED, Cloud CDN on: `USE_ORIGIN_HEADERS`, cache key includes Next's router headers; see [Cloud CDN](#cloud-cdn)) |
 | URL map (HTTPS) | `foto-log-https`: everything goes to the backend; `www.foto-log.com` gets a 301 to `foto-log.com` |
 | URL map (HTTP) | `foto-log-http-redirect`: 301 to HTTPS |
 | Certificate | `foto-log-cert`: Google-managed, for `foto-log.com` and `www.foto-log.com` |
@@ -155,16 +155,15 @@ Pages load photos, thumbnails and member page images (title image, wallpaper) fr
 
 Failures are logged as WARNING `Image proxy refused a blob` with `did`, `cid` and `reason` (`not_member`, `pds_not_found`, `unresolved`, `pds_error`, `fetch_failed`, `too_large`, `cid_mismatch`, `not_image`).
 
-#### Cloud CDN — NOT YET APPLIED
+#### Cloud CDN
 
-> **Manual step, not applied.** Needs Warren's OK before anyone runs it.
+Turned on 2026-11-30 (approved by Warren), with the command below.
 
-Without Cloud CDN every fallback request reaches Cloud Run. To cache them at the edge, turn on Cloud CDN on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`.
+Cloud CDN caches proxied images at the edge, so fallback requests don't all reach Cloud Run. It runs on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`.
 
 The cache key must include Next's router headers. Next adds `Vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch` to every App Router response, the image proxy included, and the route can't remove it. Cloud CDN won't cache a response whose `Vary` names a header outside its short allowed list (`Accept`, `Accept-Encoding`, `Origin` and a few others) unless that header is part of the cache key. With those four headers in the cache key, the proxy's images are cacheable, and if a public page is ever cached, its HTML and its RSC payload (which Next serves at the same URL) get separate entries. Image requests don't send those headers, so all of them share one entry per URL.
 
 ```sh
-# NOT YET APPLIED — do not run without sign-off.
 gcloud compute backend-services update foto-log-web-be \
   --global --project=foto-log-app \
   --enable-cdn --cache-mode=USE_ORIGIN_HEADERS \
@@ -173,7 +172,17 @@ gcloud compute backend-services update foto-log-web-be \
 
 If Next changes the headers it varies on, compare `curl -sI` of a proxied image with the list above and update the cache key.
 
-Afterwards, check that a proxied image is cached (`curl -sI https://foto-log.com/api/blob/<did>/<cid>` twice: the second has an `Age` header) and that a page isn't (no `Age` on `curl -sI https://foto-log.com/`), then update the backend service row above to "CDN on (USE_ORIGIN_HEADERS)". To undo: the same command with `--no-enable-cdn`.
+The default CDN settings that came with it: negative caching on, request coalescing on, serve-while-stale 1 day. Changes take a few minutes to reach every edge location.
+
+What's cached: proxied images (`/api/blob/…`, a year), `/_next/static` files, and `/oauth/jwks.json` and `/oauth/client-metadata.json` (they send `public, max-age=300`, so a cached copy is fresh for 5 minutes). Five minutes isn't an upper bound on how long an old copy can be served: with serve-while-stale (1 day) the CDN can keep serving an expired copy while it revalidates, or if the origin is failing. So when rotating the OAuth key, keep the old key published alongside the new one, as [the rotation steps](auth.md#rotating-the-oauth-key) already say. If an old copy has to go right away, invalidate it: `gcloud compute url-maps invalidate-cdn-cache foto-log-https --path=/oauth/jwks.json --global --project=foto-log-app` (and the same for `/oauth/client-metadata.json`). Pages, `/health` and API responses send `private`/`no-store` or no caching headers and aren't cached. To check: `curl -sI` a proxied image a few times and look for an `Age` header; a page (`curl -sI https://foto-log.com/`) should never have one.
+
+To turn it off:
+
+```sh
+gcloud compute backend-services update foto-log-web-be --global --project=foto-log-app --no-enable-cdn
+```
+
+To drop one cached URL (for example after a mistake on a public route): `gcloud compute url-maps invalidate-cdn-cache foto-log-https --path='/the/path' --global --project=foto-log-app`.
 
 ## Logging
 
