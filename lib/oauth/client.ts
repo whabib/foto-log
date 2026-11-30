@@ -101,6 +101,21 @@ export function parseSignInState(state: string | null | undefined): SignInState 
 }
 
 /**
+ * How to start sign-in again after the authorization server sent back
+ * `error`, or null to give up:
+ * - `invalid_scope` (servers without PAR report it here): the next scope tier.
+ * - `account_selection_required`: we asked to pick an account
+ *   (prompt=select_account) but the browser has no session there, which
+ *   OIDC says is an error, so ask again without it to get the sign-in form.
+ */
+export function retryAfterCallbackError(error: string | null, state: SignInState | null): SignInState | null {
+  if (!state) return null;
+  if (error === "invalid_scope" && state.tier < LAST_TIER) return { ...state, tier: state.tier + 1 };
+  if (error === "account_selection_required" && state.selectAccount) return { input: state.input, tier: state.tier };
+  return null;
+}
+
+/**
  * Starts sign-in for a handle, DID or PDS URL and returns the URL to send
  * the browser to. Asks for the best scopes first and moves down
  * SCOPE_TIERS while the authorization server rejects them.
