@@ -12,6 +12,7 @@ vi.mock("@/lib/safe-fetch", () => ({ fetchBlobFromPds: (url: URL) => fetchBlobFr
 vi.mock("@/lib/log", () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
 const { GET } = await import("./route");
+const { blobProxyPath } = await import("@/lib/photos/urls");
 
 const DID = "did:plc:ewvi7nxzyoun6zhxrhs64oiz";
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
@@ -21,6 +22,12 @@ const get = (did: string, cid: string) =>
   GET(new Request(`https://foto-log.com/api/blob/${did}/${cid}`), {
     params: Promise.resolve({ did, cid }),
   } as never);
+
+/** Requests `path` the way Next routes it: each dynamic segment percent-decoded once. */
+const getPath = (path: string) => {
+  const [did, cid] = path.split("/").slice(3).map(decodeURIComponent);
+  return GET(new Request(`https://foto-log.com${path}`), { params: Promise.resolve({ did, cid }) } as never);
+};
 
 describe("GET /api/blob/[did]/[cid]", () => {
   beforeEach(() => {
@@ -45,6 +52,16 @@ describe("GET /api/blob/[did]/[cid]", () => {
     expect(url.origin + url.pathname).toBe("https://pds.example/xrpc/com.atproto.sync.getBlob");
     expect(url.searchParams.get("did")).toBe(DID);
     expect(url.searchParams.get("cid")).toBe(cid);
+  });
+
+  it.each([DID, "did:web:example.com%3A8443"])("round-trips %s from blobProxyPath to the PDS request", async (did) => {
+    const cid = await cidOf(JPEG);
+    fetchBlobFromPds.mockResolvedValue(new Response(JPEG));
+    const res = await getPath(blobProxyPath(did, cid));
+    expect(res.status).toBe(200);
+    expect(canServeBlobsOf).toHaveBeenCalledWith(did);
+    expect(resolveActor).toHaveBeenCalledWith(did);
+    expect((fetchBlobFromPds.mock.calls[0][0] as URL).searchParams.get("did")).toBe(did);
   });
 
   it("rejects bad DIDs and CIDs with 400 before touching the database", async () => {

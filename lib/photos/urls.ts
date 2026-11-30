@@ -87,7 +87,9 @@ export function thumbnailUrl(did: string, cid: string): string {
  * first and switch to this only if a CDN image fails to load.
  */
 export function blobProxyPath(did: string, cid: string): string {
-  return `/api/blob/${did}/${cid}`;
+  // Encoded as path segments: a did:web can contain a percent escape of its
+  // own (did:web:example.com%3A8443), which must survive Next's decoding.
+  return `/api/blob/${encodeURIComponent(did)}/${encodeURIComponent(cid)}`;
 }
 
 const CDN_IMAGE_RE = /^https:\/\/cdn\.bsky\.app\/img\/(?:feed_fullsize|feed_thumbnail)\/plain\/(did:[a-z]+:[A-Za-z0-9._:%-]+)\/([a-z0-9]+)@jpeg$/;

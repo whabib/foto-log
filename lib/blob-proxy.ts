@@ -19,14 +19,14 @@ export const MAX_BLOB_BYTES = 5 * 1024 * 1024;
 export type ImageType = "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif";
 
 /**
- * The DID and CID of a proxy request, or null if either is malformed. Only
- * did:plc and did:web accounts (the ones ATProto supports), and only CIDs
- * of the kind ATProto blobs have: CIDv1, raw codec, sha-256.
+ * The DID and CID of a proxy request, or null if either is malformed. Takes
+ * the route params as Next hands them over, already percent-decoded once,
+ * and doesn't decode again: a DID can contain a percent escape of its own
+ * (did:web:example.com%3A8443). Only did:plc and did:web accounts (the ones
+ * ATProto supports), and only CIDs of the kind ATProto blobs have: CIDv1,
+ * raw codec, sha-256.
  */
-export function parseBlobParams(didParam: string, cidParam: string): { did: string; cid: CID } | null {
-  const did = decode(didParam);
-  const cidText = decode(cidParam);
-  if (!did || !cidText) return null;
+export function parseBlobParams(did: string, cidText: string): { did: string; cid: CID } | null {
   if (!isValidDid(did) || !(did.startsWith("did:plc:") || did.startsWith("did:web:"))) return null;
   let cid: CID;
   try {
@@ -38,14 +38,6 @@ export function parseBlobParams(didParam: string, cidParam: string): { did: stri
   // Only the canonical (base32) spelling, so each blob has one URL and one cache entry.
   if (cid.toString() !== cidText) return null;
   return { did, cid };
-}
-
-function decode(param: string): string | null {
-  try {
-    return decodeURIComponent(param);
-  } catch {
-    return null;
-  }
 }
 
 /** Whether `bytes` hash to `cid`, so they're the blob that was asked for. */

@@ -14,8 +14,8 @@ describe("parseBlobParams", () => {
     const cid = (await blobCid(JPEG)).toString();
     expect(parseBlobParams(DID, cid)?.cid.toString()).toBe(cid);
     expect(parseBlobParams("did:web:example.com", cid)?.did).toBe("did:web:example.com");
-    // Next may hand over the colons encoded.
-    expect(parseBlobParams(encodeURIComponent(DID), cid)?.did).toBe(DID);
+    // A did:web with a port keeps its own percent escape; params arrive decoded and aren't decoded again.
+    expect(parseBlobParams("did:web:example.com%3A8443", cid)?.did).toBe("did:web:example.com%3A8443");
   });
 
   it("rejects other DIDs and malformed input", async () => {
@@ -23,7 +23,6 @@ describe("parseBlobParams", () => {
     expect(parseBlobParams("did:key:z6Mkabc", cid)).toBeNull();
     expect(parseBlobParams("alice.bsky.social", cid)).toBeNull();
     expect(parseBlobParams("did:plc:", cid)).toBeNull();
-    expect(parseBlobParams("%E0%A4%A", cid)).toBeNull();
     expect(parseBlobParams(DID, "not-a-cid")).toBeNull();
     expect(parseBlobParams(DID, "")).toBeNull();
   });
