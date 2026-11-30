@@ -184,6 +184,10 @@ gcloud compute backend-services update foto-log-web-be --global --project=foto-l
 
 To drop one cached URL (for example after a mistake on a public route): `gcloud compute url-maps invalidate-cdn-cache foto-log-https --path='/the/path' --global --project=foto-log-app`.
 
+## PDS (pds.foto-log.com)
+
+foto-log's own ATProto PDS runs on a separate VM, `foto-log-pds`, outside Cloud Run and the load balancer. See [pds.md](pds.md) for its resources, firewall, settings, secrets and what's left for Phase 2. Setting it up also deleted the default network's `default-allow-ssh` and `default-allow-rdp` rules: SSH to any VM in the project goes through IAP.
+
 ## Logging
 
 The server logs through `lib/log.ts`. In production each entry is one line of JSON, which Cloud Logging reads as a structured entry: `severity` (INFO, WARNING, ERROR) sets the level, `message` is the summary, and every other field can be searched, for example `jsonPayload.did="did:plc:…"`. Errors are written out with their name, message, stack, cause and fields like `status`. An ERROR entry that carries an error also gets the stack in `stack_trace`, so Error Reporting groups it. Locally (`npm run dev`) it logs to the console as before. `LOG_FORMAT=json` or `LOG_FORMAT=pretty` overrides either.
