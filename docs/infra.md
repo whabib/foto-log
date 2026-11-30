@@ -174,7 +174,7 @@ If Next changes the headers it varies on, compare `curl -sI` of a proxied image 
 
 The default CDN settings that came with it: negative caching on, request coalescing on, serve-while-stale 1 day. Changes take a few minutes to reach every edge location.
 
-What's cached: proxied images (`/api/blob/…`, a year), `/_next/static` files, and `/oauth/jwks.json` and `/oauth/client-metadata.json` (public, 5 minutes, so a key change takes up to 5 minutes to reach clients). Pages, `/health` and API responses send `private`/`no-store` or no caching headers and aren't cached. To check: `curl -sI` a proxied image a few times and look for an `Age` header; a page (`curl -sI https://foto-log.com/`) should never have one.
+What's cached: proxied images (`/api/blob/…`, a year), `/_next/static` files, and `/oauth/jwks.json` and `/oauth/client-metadata.json` (they send `public, max-age=300`, so a cached copy is fresh for 5 minutes). Five minutes isn't an upper bound on how long an old copy can be served: with serve-while-stale (1 day) the CDN can keep serving an expired copy while it revalidates, or if the origin is failing. So when rotating the OAuth key, keep the old key published alongside the new one, as [the rotation steps](auth.md#rotating-the-oauth-key) already say. If an old copy has to go right away, invalidate it: `gcloud compute url-maps invalidate-cdn-cache foto-log-https --path=/oauth/jwks.json --global --project=foto-log-app` (and the same for `/oauth/client-metadata.json`). Pages, `/health` and API responses send `private`/`no-store` or no caching headers and aren't cached. To check: `curl -sI` a proxied image a few times and look for an `Age` header; a page (`curl -sI https://foto-log.com/`) should never have one.
 
 To turn it off:
 
