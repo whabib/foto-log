@@ -1,0 +1,35 @@
+{
+  "displayName": "pds.foto-log.com is down",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "pds.foto-log.com/xrpc/_health is failing from 2 or more regions",
+      "conditionThreshold": {
+        "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND resource.label.host=\"pds.foto-log.com\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_NEXT_OLDER",
+            "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+            "groupByFields": [
+              "resource.label.host"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 1,
+        "duration": "300s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The uptime check on https://pds.foto-log.com/xrpc/_health is failing. SSH in through IAP and check `sudo systemctl status pds` and `sudo docker logs pds` / `sudo docker logs caddy` (TLS). See docs/pds.md."
+  }
+}
