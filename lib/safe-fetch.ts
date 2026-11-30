@@ -17,3 +17,17 @@ const safeFetch = safeFetchWrap({
 export function fetchFromPds(url: URL): Promise<Response> {
   return safeFetch(url, { redirect: "error", cache: "no-store" });
 }
+
+// Same protections, with room for image blobs (see MAX_BLOB_BYTES) and a
+// little more time to download them.
+const safeBlobFetch = safeFetchWrap({
+  ssrfProtection: true,
+  allowIpHost: false,
+  responseMaxSize: 5 * 1024 * 1024,
+  timeout: 15000,
+});
+
+/** Like fetchFromPds, for image blobs up to 5 MB (MAX_BLOB_BYTES in lib/blob-proxy.ts). */
+export function fetchBlobFromPds(url: URL): Promise<Response> {
+  return safeBlobFetch(url, { redirect: "error", cache: "no-store" });
+}

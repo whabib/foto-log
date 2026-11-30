@@ -81,6 +81,26 @@ export function thumbnailUrl(did: string, cid: string): string {
   return `https://cdn.bsky.app/img/feed_thumbnail/plain/${did}/${cid}@jpeg`;
 }
 
+/**
+ * Path of foto-log's image fallback proxy for a blob, which fetches it from
+ * the owner's PDS (app/api/blob/[did]/[cid]). Pages use the Bluesky CDN
+ * first and switch to this only if a CDN image fails to load.
+ */
+export function blobProxyPath(did: string, cid: string): string {
+  return `/api/blob/${did}/${cid}`;
+}
+
+const CDN_IMAGE_RE = /^https:\/\/cdn\.bsky\.app\/img\/(?:feed_fullsize|feed_thumbnail)\/plain\/(did:[a-z]+:[A-Za-z0-9._:%-]+)\/([a-z0-9]+)@jpeg$/;
+
+/**
+ * The proxy path to fall back to for an image URL built by imageUrl,
+ * thumbnailUrl or memberImageUrl, or null for any other URL.
+ */
+export function fallbackImageUrl(src: string): string | null {
+  const m = CDN_IMAGE_RE.exec(src);
+  return m ? blobProxyPath(m[1], m[2]) : null;
+}
+
 /** Path of a member's member page, e.g. /@alice.bsky.social. */
 export function memberPath(actor: MemberRef): string {
   return `/${memberSegment(actor)}`;

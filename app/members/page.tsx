@@ -8,6 +8,7 @@ import { resolveActor } from "@/lib/identity";
 import { MEMBER_DIRECTORY_PAGE_SIZE, memberDirectory, memberSortParam, type MemberSort } from "@/lib/member-directory-server";
 import { pageParam } from "@/lib/page-param";
 import { displayName, memberPath } from "@/lib/photos/urls";
+import CdnImg from "@/app/components/CdnImg";
 
 export const metadata: Metadata = { title: "Member Directory · foto-log" };
 
@@ -69,8 +70,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
               <li key={m.did} className="group-entry">
                 <Link href={m.latest?.path ?? href} className="group-entry-photo" aria-label={`${name}'s newest photo`}>
                   {m.latest ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={m.latest.thumbnail} alt={m.latest.alt} loading="lazy" />
+                    <CdnImg src={m.latest.thumbnail} alt={m.latest.alt} loading="lazy" />
                   ) : (
                     <span className="group-entry-empty" aria-hidden="true" />
                   )}

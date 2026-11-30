@@ -6,6 +6,7 @@ import { isAdmin } from "@/lib/admin-server";
 import { memberPath, photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
 import { hourBucket } from "@/lib/views";
 import { REPORT_ROWS, type PhotoViews, viewsByMember, viewsByPhoto } from "@/lib/views-server";
+import CdnImg from "@/app/components/CdnImg";
 
 export const metadata: Metadata = { title: "Reports · Admin · foto-log" };
 
@@ -39,8 +40,7 @@ function PhotoTable({ rows, caption }: { rows: PhotoViews[]; caption: string }) 
               <tr key={`${p.did}/${p.rkey}`} className={p.banned ? "banned" : undefined}>
                 <td>
                   <Link href={photoKeyPath(owner, p.rkey)} aria-label={`${memberLabel(p)}'s photo ${p.rkey}`}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img className="report-thumb" src={thumbnailUrl(p.did, p.imageCid)} alt="" width={48} height={48} />
+                    <CdnImg className="report-thumb" src={thumbnailUrl(p.did, p.imageCid)} alt="" width={48} height={48} />
                   </Link>
                 </td>
                 <td>

@@ -1,0 +1,90 @@
+import { bytesMatchCid, MAX_BLOB_BYTES, parseBlobParams, sniffImageType } from "@/lib/blob-proxy";
+import { canServeBlobsOf } from "@/lib/blob-proxy-server";
+import { resolveActor } from "@/lib/identity";
+import { log } from "@/lib/log";
+import { fetchBlobFromPds } from "@/lib/safe-fetch";
+
+export const dynamic = "force-dynamic";
+
+/** Long enough for the CDN to absorb retries of a failing image, short enough to recover quickly. */
+const ERROR_CACHE = "public, max-age=60";
+
+function fail(status: number, cacheControl: string, message: string): Response {
+  return new Response(message, {
+    status,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": cacheControl,
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/**
+ * The image fallback proxy: serves an image blob from a foto-log member's
+ * own PDS (com.atproto.sync.getBlob), for when Bluesky's CDN can't. The
+ * bytes are checked against the CID in the URL, so a response never
+ * changes and is cached forever (by browsers and Cloud CDN).
+ */
+export async function GET(_request: Request, ctx: RouteContext<"/api/blob/[did]/[cid]">) {
+  const { did: didParam, cid: cidParam } = await ctx.params;
+  const parsed = parseBlobParams(didParam, cidParam);
+  if (!parsed) return fail(400, ERROR_CACHE, "Bad DID or CID.");
+  const { did, cid } = parsed;
+  const cidText = cid.toString();
+  const refuse = (status: number, reason: string, extra?: Record<string, unknown>) => {
+    log.warn("Image proxy refused a blob", { did, cid: cidText, reason, status, ...extra });
+    return fail(status, ERROR_CACHE, status === 404 ? "Not found." : status === 415 ? "Not an image." : "Couldn't fetch that image.");
+  };
+
+  try {
+    if (!(await canServeBlobsOf(did))) return refuse(404, "not_member");
+
+    const actor = await resolveActor(did);
+    if (!actor) return refuse(502, "unresolved");
+
+    const url = new URL("/xrpc/com.atproto.sync.getBlob", actor.pds);
+    url.searchParams.set("did", did);
+    url.searchParams.set("cid", cidText);
+    let res: Response;
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      res = await fetchBlobFromPds(url);
+      if (res.status === 400 || res.status === 404) {
+        await res.body?.cancel();
+        return refuse(404, "pds_not_found", { pdsStatus: res.status });
+      }
+      if (!res.ok) {
+        await res.body?.cancel();
+        return refuse(502, "pds_error", { pdsStatus: res.status });
+      }
+      const length = Number(res.headers.get("content-length"));
+      if (length > MAX_BLOB_BYTES) {
+        await res.body?.cancel();
+        return refuse(502, "too_large", { length });
+      }
+      bytes = new Uint8Array(await res.arrayBuffer());
+    } catch (err) {
+      return refuse(502, "fetch_failed", { err });
+    }
+    if (bytes.byteLength > MAX_BLOB_BYTES) return refuse(502, "too_large", { length: bytes.byteLength });
+    if (!(await bytesMatchCid(cid, bytes))) return refuse(502, "cid_mismatch");
+    const type = sniffImageType(bytes);
+    if (!type) return refuse(415, "not_image", { pdsType: res.headers.get("content-type") });
+
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": type,
+        "Content-Length": String(bytes.byteLength),
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Content-Disposition": "inline",
+      },
+    });
+  } catch (err) {
+    log.error("Image proxy failed", { did, cid: cidText, reason: "internal", err });
+    return fail(500, "no-store", "Something went wrong.");
+  }
+}

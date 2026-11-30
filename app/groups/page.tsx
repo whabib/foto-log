@@ -6,6 +6,7 @@ import { pageParam } from "@/lib/page-param";
 import { timeAgo } from "@/lib/friends";
 import { DIRECTORY_PAGE_SIZE, groupDirectory } from "@/lib/group-directory-server";
 import { displayName, memberPath } from "@/lib/photos/urls";
+import CdnImg from "@/app/components/CdnImg";
 
 export const metadata: Metadata = { title: "Groups · foto-log" };
 
@@ -37,8 +38,7 @@ export default async function GroupsPage({ searchParams }: PageProps<"/groups">)
               <li key={g.did} className="group-entry">
                 <Link href={g.latest?.path ?? href} className="group-entry-photo" aria-label={`${name}'s newest photo`}>
                   {g.latest ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={g.latest.thumbnail} alt={g.latest.alt} loading="lazy" />
+                    <CdnImg src={g.latest.thumbnail} alt={g.latest.alt} loading="lazy" />
                   ) : g.avatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={g.avatar} alt="" loading="lazy" className="group-entry-avatar" />

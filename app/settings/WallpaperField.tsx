@@ -1,6 +1,7 @@
 "use client";
 
 import MemberImageField, { type ImageError, type PendingImage } from "./MemberImageField";
+import CdnBackground from "@/app/components/CdnBackground";
 
 /** The member page wallpaper: an image, tiled or filling the window. */
 export default function WallpaperField({
@@ -55,19 +56,19 @@ export default function WallpaperField({
       hint="Fills the page around your fotolog. Your page box keeps its background color, so your text stays readable."
       controls={controls}
       renderPreview={(url) => (
-        <div
+        <CdnBackground
           className="wallpaper-sample"
           role="img"
           aria-label="Your wallpaper"
+          url={url}
           style={{
-            backgroundImage: `url("${url}")`,
             backgroundRepeat: mode === "fill" ? "no-repeat" : "repeat",
             backgroundSize: mode === "fill" ? "cover" : "auto",
             backgroundPosition: "center",
           }}
         >
           <span className="wallpaper-sample-box" style={{ backgroundColor: background }} />
-        </div>
+        </CdnBackground>
       )}
     />
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blueskyPostUrl, displayName, friendsPath, imageUrl, memberPath, parseActorParam, photoKeyPath, photoPath, thumbnailUrl } from "./urls";
+import { blobProxyPath, blueskyPostUrl, displayName, fallbackImageUrl, friendsPath, imageUrl, memberPath, parseActorParam, photoKeyPath, photoPath, thumbnailUrl } from "./urls";
 
 describe("photoPath", () => {
   it("uses @handle when there is one, otherwise the DID", () => {
@@ -70,5 +70,26 @@ describe("Fotolog names in paths", () => {
     expect(displayName(m)).toBe("alice");
     expect(displayName({ did: "did:plc:abc", handle: "alice.bsky.social", name: null })).toBe("alice.bsky.social");
     expect(displayName({ did: "did:plc:abc", handle: null })).toBe("did:plc:abc");
+  });
+});
+
+describe("image fallback URLs", () => {
+  const did = "did:plc:abc";
+  const cid = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+  it("builds the proxy path for a blob", () => {
+    expect(blobProxyPath(did, cid)).toBe(`/api/blob/${did}/${cid}`);
+  });
+
+  it("maps CDN photo, thumbnail and member image URLs to the proxy", () => {
+    expect(fallbackImageUrl(imageUrl(did, cid))).toBe(`/api/blob/${did}/${cid}`);
+    expect(fallbackImageUrl(thumbnailUrl(did, cid))).toBe(`/api/blob/${did}/${cid}`);
+    expect(fallbackImageUrl(thumbnailUrl("did:web:example.com", cid))).toBe(`/api/blob/did:web:example.com/${cid}`);
+  });
+
+  it("has no fallback for other URLs, including the proxy itself", () => {
+    expect(fallbackImageUrl(blobProxyPath(did, cid))).toBeNull();
+    expect(fallbackImageUrl(`https://cdn.bsky.app/img/avatar/plain/${did}/${cid}@jpeg`)).toBeNull();
+    expect(fallbackImageUrl(`https://evil.example/img/feed_fullsize/plain/${did}/${cid}@jpeg`)).toBeNull();
+    expect(fallbackImageUrl("blob:https://foto-log.com/123")).toBeNull();
   });
 });

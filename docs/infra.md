@@ -144,6 +144,32 @@ gcloud compute ssl-certificates describe foto-log-cert --global --project=foto-l
 
 Cloud Run ingress is `internal-and-cloud-load-balancing`, so public internet traffic must come through the load balancer; qualifying internal traffic can still reach the service directly. Direct public requests to the `*.run.app` URL return 404. The deploy workflow doesn't change this setting.
 
+### Image fallback proxy
+
+Pages load photos, thumbnails and member page images (title image, wallpaper) from Bluesky's CDN (`cdn.bsky.app`). If one fails to load, the browser switches to foto-log's own copy at `/api/blob/<did>/<cid>` (once per image, so a failing proxy can't loop). That route (`app/api/blob/[did]/[cid]/route.ts`):
+
+- serves only foto-log members (in `member`, `photo_index` or `member_settings`) who aren't banned and haven't deleted their foto-log, so it isn't an open proxy for any ATProto blob (otherwise 404);
+- resolves the DID to its PDS and calls `com.atproto.sync.getBlob` through the SSRF-protected fetch (no private addresses, no redirects, 5 MB cap, 15 s timeout);
+- checks the bytes hash to the CID in the URL (502 if not) and sniffs the type from the bytes: only JPEG, PNG, WebP, GIF and AVIF are served, never SVG (415);
+- answers `Cache-Control: public, max-age=31536000, immutable` (a CID names exactly one file), with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: inline`. 400/404/415/502 get `public, max-age=60` so retries are absorbed; 500s aren't cached.
+
+Failures are logged as WARNING `Image proxy refused a blob` with `did`, `cid` and `reason` (`not_member`, `pds_not_found`, `unresolved`, `pds_error`, `fetch_failed`, `too_large`, `cid_mismatch`, `not_image`).
+
+#### Cloud CDN — NOT YET APPLIED
+
+> **Manual step, not applied.** Needs Warren's OK before anyone runs it.
+
+Without Cloud CDN every fallback request reaches Cloud Run. To cache them at the edge, turn on Cloud CDN on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`, and Cloud CDN doesn't cache responses whose `Vary` names headers other than `Accept`, `Accept-Encoding` and `Origin` (Next varies pages on its `rsc` headers).
+
+```sh
+# NOT YET APPLIED — do not run without sign-off.
+gcloud compute backend-services update foto-log-web-be \
+  --global --project=foto-log-app \
+  --enable-cdn --cache-mode=USE_ORIGIN_HEADERS
+```
+
+Afterwards, check that a proxied image is cached (`curl -sI https://foto-log.com/api/blob/<did>/<cid>` twice: the second has an `Age` header) and that a page isn't (no `Age` on `curl -sI https://foto-log.com/`), then update the backend service row above to "CDN on (USE_ORIGIN_HEADERS)". To undo: the same command with `--no-enable-cdn`.
+
 ## Logging
 
 The server logs through `lib/log.ts`. In production each entry is one line of JSON, which Cloud Logging reads as a structured entry: `severity` (INFO, WARNING, ERROR) sets the level, `message` is the summary, and every other field can be searched, for example `jsonPayload.did="did:plc:…"`. Errors are written out with their name, message, stack, cause and fields like `status`. An ERROR entry that carries an error also gets the stack in `stack_trace`, so Error Reporting groups it. Locally (`npm run dev`) it logs to the console as before. `LOG_FORMAT=json` or `LOG_FORMAT=pretty` overrides either.
