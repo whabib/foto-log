@@ -5,14 +5,14 @@
     {
       "displayName": "pds.foto-log.com/xrpc/_health is failing from 2 or more regions",
       "conditionThreshold": {
-        "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND resource.label.host=\"pds.foto-log.com\"",
+        "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.label.check_id=starts_with(\"foto-log-pds-health\")",
         "aggregations": [
           {
             "alignmentPeriod": "600s",
             "perSeriesAligner": "ALIGN_NEXT_OLDER",
             "crossSeriesReducer": "REDUCE_COUNT_FALSE",
             "groupByFields": [
-              "resource.label.host"
+              "metric.label.check_id"
             ]
           }
         ],

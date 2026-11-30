@@ -20,7 +20,9 @@ All in project `foto-log-app`.
 | Cloud DNS zone | `foto-log-acme` for `acme.foto-log.com`, public, only for ACME DNS-01 challenges. Route 53 delegates it (NS `ns-cloud-e1..e4.googledomains.com`) and has `_acme-challenge.foto-log.com` CNAME `_acme-challenge.acme.foto-log.com` |
 | Backups bucket | `gs://foto-log-pds-backups` (us-central1): uniform access, public access prevention, versioning, objects and noncurrent versions deleted after 30 days. The VM's service account has only `roles/storage.objectCreator` on it: it can add backups but not read, overwrite or delete them |
 | Uptime check | `foto-log-pds-health`: GET `https://pds.foto-log.com/xrpc/_health` every 5 minutes, expects `"version"` |
-| Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): 2+ regions failing, to the "foto-log alerts" channel |
+| Uptime check | `foto-log-pds-blob`: GET the canary image through `com.atproto.sync.getBlob` every 5 minutes, expects 200 (see [Monitoring the image mount](#monitoring-the-image-mount)) |
+| Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): `foto-log-pds-health` failing from 2+ regions, to the "foto-log alerts" channel |
+| Alert policy | "pds.foto-log.com images are failing" (`infra/monitoring/pds-blob-uptime.json`): `foto-log-pds-blob` failing from 2+ regions, same channel |
 
 Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots and backups under $1 each, plus egress).
 
@@ -181,6 +183,26 @@ Since 2026-11-30, blobs (photos, avatars, page images) are stored in `gs://foto-
   3. `sudo umount /pds/blocks`, comment out the `foto-log-pds-blobs` line in `/etc/fstab`, and delete the drop-in `/etc/systemd/system/pds.service.d/blobs-mount.conf`. Otherwise `pds.service` still requires the mount and won't start, or systemd mounts the bucket again.
   4. `sudo systemctl daemon-reload`, then `sudo rmdir /pds/blocks && sudo mv /pds/blocks.disk-rollback /pds/blocks`.
   5. Remove `PDS_BLOBSTORE_DISK_TMP_LOCATION` from `pds.env` if you like (it can stay), `sudo systemctl start pds`, and check that a known image loads with `com.atproto.sync.getBlob`.
+
+### Monitoring the image mount
+
+If gcsfuse dies or hangs, the PDS keeps answering `/xrpc/_health` but can't read or save images. Three things cover that:
+
+- **Canary image.** The test account has a record `com.foto-log.blobtest/canary` (`at://did:plc:uhhurxxaphl5ryfiqkihjuza/com.foto-log.blobtest/canary`) holding a 4×4 black PNG, blob `bafkreigwgjn5estgcqpjxziy2mbykl5lcdjzzo7z5uqxmxgx45y5kh6fym`. Don't delete it: the uptime check and the watchdog read it. Nothing on foto-log.com or Bluesky displays that collection.
+- **Uptime check and alert.** `foto-log-pds-blob` fetches `https://pds.foto-log.com/xrpc/com.atproto.sync.getBlob?did=did:plc:uhhurxxaphl5ryfiqkihjuza&cid=bafkreigwgjn5estgcqpjxziy2mbykl5lcdjzzo7z5uqxmxgx45y5kh6fym` every 5 minutes. The alert "pds.foto-log.com images are failing" fires when it fails from 2+ regions. Both PDS alert filters select their own check by `check_id`, so an image failure doesn't also raise "pds.foto-log.com is down".
+- **Watchdog.** `/usr/local/sbin/pds-blobs-watchdog`, run every minute by `pds-blobs-watchdog.timer` (first run 3 minutes after boot). It checks that `/pds/blocks` is mounted and that the canary can be stat'ed and read within 15 seconds. If not, it:
+  1. stops the PDS;
+  2. stops the mount unit, lazily unmounts and kills any stuck gcsfuse;
+  3. starts `pds-blocks.mount` again and, if the canary reads, starts the PDS.
+
+  It mounts through systemd on purpose: gcsfuse started from the watchdog's own oneshot service would be killed when the service ends. Backoff: at most one repair every 10 minutes, and after 5 failed repairs in a row it stops trying. If a remount fails, it leaves the PDS stopped rather than run it on an empty folder; the uptime checks then alert. State is in `/var/lib/pds-blobs-watchdog`. To re-arm after giving up, delete `failures` there.
+
+  Tested 2026-11-30 by killing gcsfuse: `getBlob` returned 500, the watchdog remounted on its next run, and it returned 200 again about 90 seconds after the kill. The outage was shorter than the 5-minute check period, so the alert didn't fire.
+- **Logs.** The watchdog writes to the journal: `sudo journalctl -u pds-blobs-watchdog -n 20`. The VM doesn't run the Ops Agent, so these logs, like the PDS's own, don't reach Cloud Logging. The uptime checks are what alert.
+
+### Updates for gcsfuse
+
+Ubuntu's `unattended-upgrades` is on (daily security updates). `/etc/apt/apt.conf.d/52unattended-gcsfuse` adds Google's gcsfuse repo (`origin=gcsfuse-noble,codename=gcsfuse-noble`), so gcsfuse is upgraded automatically too. A running mount keeps using the old binary, so between 08:30 and 09:00 UTC, after the backup and the snapshot, the watchdog checks whether the running gcsfuse's binary has been replaced. If it has, it remounts, which restarts the PDS for a few seconds.
 
 ## Backups
 

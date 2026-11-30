@@ -1,0 +1,35 @@
+{
+  "displayName": "pds.foto-log.com images are failing",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Fetching the canary image from pds.foto-log.com is failing from 2 or more regions",
+      "conditionThreshold": {
+        "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.label.check_id=starts_with(\"foto-log-pds-blob\")",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_NEXT_OLDER",
+            "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+            "groupByFields": [
+              "metric.label.check_id"
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 1,
+        "duration": "300s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The uptime check that fetches the canary image (com.foto-log.blobtest/canary on pdstest.foto-log.com) through com.atproto.sync.getBlob is failing, while the PDS itself may still be up. Most likely the gcsfuse mount of gs://foto-log-pds-blobs at /pds/blocks is dead or hung. The watchdog (pds-blobs-watchdog.timer) should remount within a couple of minutes; check `sudo journalctl -u pds-blobs-watchdog -n 20` and `findmnt /pds/blocks`. See docs/pds.md."
+  }
+}
