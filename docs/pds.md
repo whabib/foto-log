@@ -69,6 +69,18 @@ Ubuntu 24.04's guest agent logs `Failed to reload-or-restart sshd.service` on fi
 | `PDS_BLOB_UPLOAD_LIMIT` | `314572800` (installer default) |
 | others | installer defaults: PLC `https://plc.directory`, Bluesky AppView and moderation service, rate limits on |
 
+Branding, used by the sign-in and account pages and by the emails the PDS sends (otherwise they show Bluesky's logo and blue):
+
+| Setting | Value |
+|---|---|
+| `PDS_SERVICE_NAME` | `Foto-log` |
+| `PDS_LOGO_URL` | `https://foto-log.com/fotolog-logo.png` (the black square and "FOTO-LOG" wordmark, a PNG so email clients show it) |
+| `PDS_HOME_URL` | `https://foto-log.com` |
+| `PDS_PRIMARY_COLOR` | `#000000` |
+| `PDS_SUPPORT_URL` | `https://foto-log.com/faq` |
+
+The emails use the one logo for both the header logo and the small footer mark. If `public/fotolog-logo.png` moves, update `PDS_LOGO_URL`.
+
 Terms of service and privacy policy URLs aren't set yet. Caddy's ACME email is `abuse@foto-log.com`.
 
 After editing: `sudo systemctl restart pds`.
