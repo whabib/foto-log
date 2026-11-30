@@ -2,7 +2,7 @@
 
 foto-log's own ATProto PDS, so people can get an account (and a `name.foto-log.com` handle) hosted by foto-log instead of Bluesky. Set up 2026-11-30 in two phases: Phase 1, one invite-only PDS on a small VM at `https://pds.foto-log.com`; Phase 2, `name.foto-log.com` handles, announcing it to Bluesky's relay, and backups. It's still invite-only. What's left is at the end.
 
-It runs the stock [bluesky-social/pds](https://github.com/bluesky-social/pds) installer: Docker Compose with `caddy` (TLS), `pds` (`ghcr.io/bluesky-social/pds:0.4`) and `watchtower` (updates the images nightly).
+It runs the stock [bluesky-social/pds](https://github.com/bluesky-social/pds) installer: Docker Compose with `caddy` (TLS), `pds` (`ghcr.io/bluesky-social/pds:0.4`) and `watchtower` (updates the images nightly). The one change is the Caddy image: foto-log builds its own with the Google Cloud DNS module, for the wildcard certificate (see [HTTPS for handles](#https-for-handles)).
 
 ## Resources
 
@@ -13,14 +13,15 @@ All in project `foto-log-app`.
 | VM | `foto-log-pds`, zone `us-central1-a`, e2-small (2 shared vCPU, 2 GB), Ubuntu 24.04 LTS (amd64), Shielded VM (secure boot, vTPM, integrity monitoring), deletion protection on, OS Login, network tag `pds` |
 | Boot disk | `foto-log-pds`, 30 GB pd-balanced. Everything lives on it, including `/pds` (repos, blobs, SQLite) |
 | Static IP | `foto-log-pds-ip` (regional, us-central1): `35.223.75.163`. IPv4 only: the default subnet isn't dual-stack |
-| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket (scope `cloud-platform`, limited by IAM). It can't read any secrets |
+| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
 | Snapshots | Schedule `foto-log-pds-daily` on the boot disk: daily at 08:00 UTC, kept 7 days, stored in us-central1, kept if the disk is deleted |
 | DNS (Route 53) | `pds.foto-log.com` A `35.223.75.163` and `*.foto-log.com` A `35.223.75.163`, TTL 300. `foto-log.com`, `www` and the Resend records have their own records, so the wildcard doesn't affect them |
+| Cloud DNS zone | `foto-log-acme` for `acme.foto-log.com`, public, only for ACME DNS-01 challenges. Route 53 delegates it (NS `ns-cloud-e1..e4.googledomains.com`) and has `_acme-challenge.foto-log.com` CNAME `_acme-challenge.acme.foto-log.com` |
 | Backups bucket | `gs://foto-log-pds-backups` (us-central1): uniform access, public access prevention, versioning, objects and noncurrent versions deleted after 30 days. The VM's service account has only `roles/storage.objectCreator` on it: it can add backups but not read, overwrite or delete them |
 | Uptime check | `foto-log-pds-health`: GET `https://pds.foto-log.com/xrpc/_health` every 5 minutes, expects `"version"` |
 | Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): 2+ regions failing, to the "foto-log alerts" channel |
 
-Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, snapshots and backups under $1 each, plus egress).
+Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, snapshots and backups under $1 each, plus egress).
 
 ### Org policy exception
 
@@ -119,9 +120,9 @@ People sign up in the Bluesky app (Create account → hosting provider → custo
 
 The PDS doesn't email new accounts on its own. The confirmation email goes out when the app asks for it (in Bluesky: Settings → Account → Verify email).
 
-### New handles show as "invalid handle" at first
+### "Invalid handle" on new accounts
 
-Each `name.foto-log.com` gets its certificate from Caddy on demand, on the first HTTPS request. Bluesky's AppView checks the handle the moment the account is created, which is before that certificate exists, so it caches the handle as invalid. To make it check again, re-save the same handle (this sends a fresh identity event through the relay):
+Before the wildcard certificate (2026-11-30), each handle got its certificate on demand on the first HTTPS request, which was after Bluesky's AppView checked it, so new accounts showed as "invalid handle" (this happened to `flog.foto-log.com`). The wildcard certificate is there before an account exists, so this shouldn't happen any more. If a handle still shows as invalid, re-save the same handle to send a fresh identity event through the relay:
 
 ```sh
 curl -s -u "admin:$(gcloud secrets versions access latest --secret=pds-admin-password --project=foto-log-app)" \
@@ -129,8 +130,6 @@ curl -s -u "admin:$(gcloud secrets versions access latest --secret=pds-admin-pas
   https://pds.foto-log.com/xrpc/com.atproto.admin.updateAccountHandle \
   -d '{"did":"did:plc:…","handle":"name.foto-log.com"}'
 ```
-
-A wildcard certificate issued ahead of time (below) removes the need for this.
 
 ## Checks (2026-11-30)
 
@@ -142,13 +141,34 @@ A wildcard certificate issued ahead of time (below) removes the need for this.
 
 ## HTTPS for handles
 
-`/pds/caddy/etc/caddy/Caddyfile` serves `*.foto-log.com, *.pds.foto-log.com, pds.foto-log.com` with on-demand TLS. Caddy asks the PDS (`/tls-check`) before getting a certificate, so it gets one only for handles of existing accounts; any other name gets a TLS error. That stays well under Let's Encrypt's limits while sign-ups are by invite. The Phase 1 version is saved next to it as `Caddyfile.phase1`. After editing: `sudo docker restart caddy`.
+`/pds/caddy/etc/caddy/Caddyfile` has two sites:
+
+- `*.foto-log.com`: one wildcard certificate from Let's Encrypt, issued with the DNS-01 challenge. Caddy writes the challenge TXT record at `_acme-challenge.acme.foto-log.com` (`dns_challenge_override_domain`) in the Cloud DNS zone `foto-log-acme`, using the VM's service account (application default credentials from the metadata server). Let's Encrypt follows Route 53's CNAME from `_acme-challenge.foto-log.com` to it. Caddy renews it on its own about 30 days before it expires (certificates last 90 days); first issued 2026-11-30, expires 2027-02-28. A name without an account gets the certificate and a 404 from the PDS.
+- `pds.foto-log.com, *.pds.foto-log.com`: on-demand certificates, as the installer set up. Caddy asks the PDS (`/tls-check`) first, so it only gets certificates for the PDS itself and existing accounts.
+
+Earlier versions are next to it: `Caddyfile.phase1` (installer's) and `Caddyfile.ondemand` (on-demand for `*.foto-log.com`). After editing: `sudo docker restart caddy`.
+
+To check: `echo | openssl s_client -connect any-name.foto-log.com:443 -servername any-name.foto-log.com 2>/dev/null | openssl x509 -noout -subject -enddate` shows `CN=*.foto-log.com`.
+
+### The Caddy image
+
+The stock `caddy` image has no DNS providers, so `/pds/caddy-build/Dockerfile` builds `foto-log/caddy-gcdns:2.11.9`: Caddy v2.11.9 built with xcaddy with `github.com/caddy-dns/googleclouddns@v1.1.0`. `compose.yaml` uses it, with the label `com.centurylinklabs.watchtower.enable: "false"` so Watchtower doesn't swap it back to stock Caddy (it updates the other images as before). The installer's version is `compose.yaml.stock`.
+
+Caddy therefore doesn't update itself. To update it, change both versions in the Dockerfile, then:
+
+```sh
+cd /pds/caddy-build && sudo docker build -t foto-log/caddy-gcdns:<version> .
+# set the new tag in /pds/compose.yaml, then
+sudo docker compose -f /pds/compose.yaml up -d caddy
+```
+
+The build takes several minutes on the e2-small. `pdsadmin update` downloads a fresh `compose.yaml` from the PDS repo, which would put stock Caddy back and break the wildcard certificate: after running it, restore the `caddy` image and label.
 
 ## Backups
 
 `/usr/local/sbin/pds-backup`, run by `pds-backup.timer` every night at 07:30 UTC (up to 10 minutes later), before the 08:00 snapshot:
 
-1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `blocks/` (blobs, once there are any), `pds.env`, `compose.yaml` and the Caddyfile.
+1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `blocks/` (blobs, once there are any), `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`.
 2. Tars and encrypts it with GPG (AES-256) using a passphrase. The passphrase is in Secret Manager as `pds-backup-passphrase`, with a copy at `/root/.pds-backup-passphrase` (mode 600) for the job.
 3. Uploads it as `gs://foto-log-pds-backups/daily/pds-<UTC timestamp>.tar.gz.gpg` through the Cloud Storage JSON API with `ifGenerationMatch=0`, because `gcloud storage cp` also needs read access.
 
@@ -180,7 +200,6 @@ Caddy will get new certificates.
 
 ## Still to do
 
-1. **Wildcard certificate.** Get a certificate for `*.foto-log.com` ahead of time from Caddy through the Route 53 DNS-01 challenge, so new handles verify straight away. This needs a Caddy build with the route53 module and AWS credentials limited to the zone. Do it before sign-ups open beyond invites.
-2. **Sign-up from foto-log.com.** Add a "Create a Foto-log account" option to foto-log.com's sign-in. It would use OAuth `prompt=create`, which the PDS supports.
-3. **Terms and privacy.** Write the pages and set `PDS_TERMS_OF_SERVICE_URL` and `PDS_PRIVACY_POLICY_URL`.
-4. **IPv6.** The default subnet isn't dual-stack.
+1. **Sign-up from foto-log.com.** Add a "Create a Foto-log account" option to foto-log.com's sign-in. It would use OAuth `prompt=create`, which the PDS supports.
+2. **Terms and privacy.** Write the pages and set `PDS_TERMS_OF_SERVICE_URL` and `PDS_PRIVACY_POLICY_URL`.
+3. **IPv6.** The default subnet isn't dual-stack.
