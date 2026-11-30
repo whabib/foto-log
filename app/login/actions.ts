@@ -21,7 +21,9 @@ export async function signIn(formData: FormData) {
   if (adding && !(await hasRoomForAccount())) redirect("/accounts?error=full");
   let url: URL;
   try {
-    url = await startSignIn(raw || BLUESKY_ENTRYWAY, 0, { selectAccount: adding });
+    // Adding an account without a handle: ask Bluesky's server to show its
+    // account picker. With a handle, the handle already picks the account.
+    url = await startSignIn(raw || BLUESKY_ENTRYWAY, 0, { selectAccount: adding && !raw });
   } catch (err) {
     log.warn("Sign-in could not start", { input: raw, err });
     redirect(`/login?error=${raw ? "resolve_failed" : "failed"}`);

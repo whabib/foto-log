@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { WELCOME_SETTINGS_PATH } from "@/lib/welcome";
 import ContinueSoon from "./ContinueSoon";
 
 export const metadata: Metadata = { title: "Welcome · foto-log" };
@@ -13,10 +14,10 @@ export default async function WelcomePage() {
     <main className="login welcome">
       <h1>Welcome to foto-log</h1>
       <p>We are going to take you to a page where you can customize your Foto-log a bit.</p>
-      <Link href="/settings" className="welcome-continue">
+      <Link href={WELCOME_SETTINGS_PATH} className="welcome-continue">
         Continue
       </Link>
-      <ContinueSoon href="/settings" />
+      <ContinueSoon href={WELCOME_SETTINGS_PATH} />
     </main>
   );
 }

@@ -13,11 +13,14 @@ export default function ProfileForm({
   initial,
   countries,
   identity,
+  next,
 }: {
   initial: Values;
   countries: { code: string; name: string }[];
   /** The member's Fotolog name and Bluesky handle, and which one they're shown by. */
   identity: { name: string | null; handle: string | null; primary: "fotolog" | "bluesky" };
+  /** Where a successful save takes the member (only after first sign-up); otherwise they stay. */
+  next?: string;
 }) {
   const [values, setValues] = useState<Values>(initial);
   const [saved, setSaved] = useState<Values>(initial);
@@ -65,6 +68,7 @@ export default function ProfileForm({
       onChange={() => setShowSaved(false)}
     >
       <input type="hidden" name="section" value="profile" />
+      {next && <input type="hidden" name="next" value={next} />}
       <fieldset className="settings-fields" disabled={pending}>
         <FotologNameField
           name={identity.name}

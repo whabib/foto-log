@@ -8,6 +8,7 @@ import { getMemberSettings, updateMemberSettings } from "@/lib/member-settings-s
 import { approveRequest, leaveGroup, setGroup } from "@/lib/groups-server";
 import { checkName, memberName, type SetNameResult, setFotologName, setShowFotologName } from "@/lib/fotolog-name-server";
 import { log } from "@/lib/log";
+import { nextAfterSave } from "@/lib/welcome";
 
 export type SaveState =
   | { status: "idle" }
@@ -51,6 +52,9 @@ export async function saveSettings(_prev: SaveState, form: FormData): Promise<Sa
     return { status: "error", errors: {}, message: "Something went wrong saving. Please try again." };
   }
   revalidatePath("/settings", "layout");
+  // After first sign-up, saving goes on to post a photo.
+  const next = nextAfterSave(form.get("next"));
+  if (next) redirect(next);
   return { status: "saved" };
 }
 
