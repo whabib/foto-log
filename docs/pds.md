@@ -198,7 +198,18 @@ If gcsfuse dies or hangs, the PDS keeps answering `/xrpc/_health` but can't read
   It mounts through systemd on purpose: gcsfuse started from the watchdog's own oneshot service would be killed when the service ends. Backoff: at most one repair every 10 minutes, and after 5 failed repairs in a row it stops trying. If a remount fails, it leaves the PDS stopped rather than run it on an empty folder; the uptime checks then alert. State is in `/var/lib/pds-blobs-watchdog`. To re-arm after giving up, delete `failures` there.
 
   Tested 2026-11-30 by killing gcsfuse: `getBlob` returned 500, the watchdog remounted on its next run, and it returned 200 again about 90 seconds after the kill. The outage was shorter than the 5-minute check period, so the alert didn't fire.
-- **Logs.** The watchdog writes to the journal: `sudo journalctl -u pds-blobs-watchdog -n 20`. The VM doesn't run the Ops Agent, so these logs, like the PDS's own, don't reach Cloud Logging. The uptime checks are what alert.
+- **Logs.** The watchdog writes to the journal (`sudo journalctl -u pds-blobs-watchdog -n 20`), which the Ops Agent ships to Cloud Logging (see [Logs](#logs)). The uptime checks are what alert.
+
+## Logs
+
+The Google Cloud Ops Agent (installed 2026-11-30 with Google's `add-google-cloud-ops-agent-repo.sh --also-install`) sends the VM's logs to Cloud Logging, using the VM's service account (`roles/logging.logWriter`, `roles/monitoring.metricWriter`). Its config is `/etc/google-cloud-ops-agent/config.yaml`, a copy of [`infra/pds/ops-agent-config.yaml`](../infra/pds/ops-agent-config.yaml); the agent's default is kept next to it as `config.yaml.default`.
+
+- **System log** (`logName` `syslog`): everything in `/var/log/syslog`, which includes the journal. That covers the watchdog, backups (`pds-backup`), gcsfuse, sshd and unattended-upgrades. In Logs Explorer: `resource.type="gce_instance" logName:"syslog" "pds-blobs-watchdog"`.
+- **Containers** (`logName` `docker`): the JSON logs of `pds`, `caddy` and `watchtower` from `/var/lib/docker/containers/*/*-json.log`, parsed into fields (`jsonPayload.req.url`, `jsonPayload.res.statusCode`, `jsonPayload.msg`, …). Example: `resource.type="gce_instance" logName:"docker" jsonPayload.level>=50` for PDS errors.
+- **Secrets stripped.** The PDS logs request headers on some lines, including `Authorization: Bearer …` access tokens. The `strip_secrets` processor removes `authorization`, `cookie` and `dpop` request headers before anything is sent. Tested with an authenticated request: it arrived in Cloud Logging without the header, and no entry contains "Bearer". The local Docker logs on the VM still have them, readable by root only.
+- **Host metrics** (CPU, memory, disk) go to Cloud Monitoring as `agent.googleapis.com/*`.
+
+The agent reads files from where they end, so logs from before 22:30 UTC on 2026-11-30 aren't in Cloud Logging. Its own repo, `google-cloud-ops-agent-noble-all` on packages.cloud.google.com, isn't in unattended-upgrades: update it with `sudo apt-get install --only-upgrade google-cloud-ops-agent`.
 
 ### Updates for gcsfuse
 
