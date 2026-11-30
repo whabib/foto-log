@@ -159,14 +159,19 @@ Failures are logged as WARNING `Image proxy refused a blob` with `did`, `cid` an
 
 > **Manual step, not applied.** Needs Warren's OK before anyone runs it.
 
-Without Cloud CDN every fallback request reaches Cloud Run. To cache them at the edge, turn on Cloud CDN on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`, and Cloud CDN doesn't cache responses whose `Vary` names headers other than `Accept`, `Accept-Encoding` and `Origin` (Next varies pages on its `rsc` headers).
+Without Cloud CDN every fallback request reaches Cloud Run. To cache them at the edge, turn on Cloud CDN on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`.
+
+The cache key must include Next's router headers. Next adds `Vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch` to every App Router response, the image proxy included, and the route can't remove it. Cloud CDN won't cache a response whose `Vary` names a header outside its short allowed list (`Accept`, `Accept-Encoding`, `Origin` and a few others) unless that header is part of the cache key. With those four headers in the cache key, the proxy's images are cacheable, and if a public page is ever cached, its HTML and its RSC payload (which Next serves at the same URL) get separate entries. Image requests don't send those headers, so all of them share one entry per URL.
 
 ```sh
 # NOT YET APPLIED — do not run without sign-off.
 gcloud compute backend-services update foto-log-web-be \
   --global --project=foto-log-app \
-  --enable-cdn --cache-mode=USE_ORIGIN_HEADERS
+  --enable-cdn --cache-mode=USE_ORIGIN_HEADERS \
+  --cache-key-include-http-header=rsc,next-router-state-tree,next-router-prefetch,next-router-segment-prefetch
 ```
+
+If Next changes the headers it varies on, compare `curl -sI` of a proxied image with the list above and update the cache key.
 
 Afterwards, check that a proxied image is cached (`curl -sI https://foto-log.com/api/blob/<did>/<cid>` twice: the second has an `Age` header) and that a page isn't (no `Age` on `curl -sI https://foto-log.com/`), then update the backend service row above to "CDN on (USE_ORIGIN_HEADERS)". To undo: the same command with `--no-enable-cdn`.
 
