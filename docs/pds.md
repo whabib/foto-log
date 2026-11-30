@@ -11,17 +11,20 @@ All in project `foto-log-app`.
 | Resource | Name / value |
 |---|---|
 | VM | `foto-log-pds`, zone `us-central1-a`, e2-small (2 shared vCPU, 2 GB), Ubuntu 24.04 LTS (amd64), Shielded VM (secure boot, vTPM, integrity monitoring), deletion protection on, OS Login, network tag `pds` |
-| Boot disk | `foto-log-pds`, 30 GB pd-balanced. Everything lives on it, including `/pds` (repos, blobs, SQLite) |
+| Boot disk | `foto-log-pds`, 30 GB pd-balanced. `/pds` (SQLite databases, config) lives on it; blobs (images) live in Cloud Storage since 2026-11-30 |
+| Blobs bucket | `gs://foto-log-pds-blobs` (us-central1): uniform access, public access prevention, versioning, noncurrent versions deleted after 30 days. Mounted at `/pds/blocks` with gcsfuse (see [Images in Cloud Storage](#images-in-cloud-storage)) |
 | Static IP | `foto-log-pds-ip` (regional, us-central1): `35.223.75.163`. IPv4 only: the default subnet isn't dual-stack |
-| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
+| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the blobs bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
 | Snapshots | Schedule `foto-log-pds-daily` on the boot disk: daily at 08:00 UTC, kept 7 days, stored in us-central1, kept if the disk is deleted |
 | DNS (Route 53) | `pds.foto-log.com` A `35.223.75.163` and `*.foto-log.com` A `35.223.75.163`, TTL 300. `foto-log.com`, `www` and the Resend records have their own records, so the wildcard doesn't affect them |
 | Cloud DNS zone | `foto-log-acme` for `acme.foto-log.com`, public, only for ACME DNS-01 challenges. Route 53 delegates it (NS `ns-cloud-e1..e4.googledomains.com`) and has `_acme-challenge.foto-log.com` CNAME `_acme-challenge.acme.foto-log.com` |
 | Backups bucket | `gs://foto-log-pds-backups` (us-central1): uniform access, public access prevention, versioning, objects and noncurrent versions deleted after 30 days. The VM's service account has only `roles/storage.objectCreator` on it: it can add backups but not read, overwrite or delete them |
 | Uptime check | `foto-log-pds-health`: GET `https://pds.foto-log.com/xrpc/_health` every 5 minutes, expects `"version"` |
-| Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): 2+ regions failing, to the "foto-log alerts" channel |
+| Uptime check | `foto-log-pds-blob`: GET the canary image through `com.atproto.sync.getBlob` every 5 minutes, expects 200 (see [Monitoring the image mount](#monitoring-the-image-mount)) |
+| Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): `foto-log-pds-health` failing from 2+ regions, to the "foto-log alerts" channel |
+| Alert policy | "pds.foto-log.com images are failing" (`infra/monitoring/pds-blob-uptime.json`): `foto-log-pds-blob` failing from 2+ regions, same channel |
 
-Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, snapshots and backups under $1 each, plus egress).
+Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots and backups under $1 each, plus egress).
 
 ### Org policy exception
 
@@ -68,6 +71,8 @@ Ubuntu 24.04's guest agent logs `Failed to reload-or-restart sshd.service` on fi
 | `PDS_EMAIL_FROM_ADDRESS` | `no-reply@foto-log.com` |
 | `PDS_EMAIL_SMTP_URL` | `smtps://resend:<key>@smtp.resend.com:465/`, the key from Secret Manager `resend_api_key` |
 | `PDS_CRAWLERS` | `https://bsky.network` (empty during Phase 1; set and crawl requested 2026-11-30) |
+| `PDS_BLOBSTORE_DISK_LOCATION` | `/pds/blocks`, the gcsfuse mount of `gs://foto-log-pds-blobs` |
+| `PDS_BLOBSTORE_DISK_TMP_LOCATION` | `/pds/blobtmp`, on the local disk (uploads in progress) |
 | `PDS_BLOB_UPLOAD_LIMIT` | `314572800` (installer default) |
 | others | installer defaults: PLC `https://plc.directory`, Bluesky AppView and moderation service, rate limits on |
 
@@ -164,11 +169,57 @@ sudo docker compose -f /pds/compose.yaml up -d caddy
 
 The build takes several minutes on the e2-small. `pdsadmin update` downloads a fresh `compose.yaml` from the PDS repo, which would put stock Caddy back and break the wildcard certificate: after running it, restore the `caddy` image and label.
 
+## Images in Cloud Storage
+
+Since 2026-11-30, blobs (photos, avatars, page images) are stored in `gs://foto-log-pds-blobs`, not on the VM's disk. The PDS still uses its disk blob store: `/pds/blocks` is the bucket mounted with [gcsfuse](https://cloud.google.com/storage/docs/gcsfuse-quickstart-mount-bucket) (from Google's apt repo, `gcsfuse-noble`), using the VM's service account, so there are no keys.
+
+- Layout, one folder per account: `<did>/<cid>` (for example `did:plc:hhecyqmyvil56ejmadyuavc6/bafkrei…`), and `quarantine/<did>/<cid>` for taken-down blobs. Uploads in progress stay on the local disk in `/pds/blobtmp` until the record that uses them is saved.
+- Mount: `/etc/fstab` line `foto-log-pds-blobs /pds/blocks gcsfuse rw,_netdev,allow_other,implicit_dirs,file_mode=644,dir_mode=755,…` (systemd unit `pds-blocks.mount`). `pds.service` has a drop-in (`/etc/systemd/system/pds.service.d/blobs-mount.conf`) that requires the mount, so the PDS never starts on an empty folder. Tested with a reboot.
+- Deleted blobs: gcsfuse deletes the exact object version, so a deleted blob doesn't become a noncurrent version. It goes to the bucket's soft delete for 7 days (the Cloud Storage default), where `gcloud storage ls --soft-deleted` lists it and `gcloud storage restore` brings it back. That's the recovery window, and also how long a photo a member deletes is kept. Versioning (noncurrent versions kept 30 days) covers objects that are overwritten, which the PDS doesn't normally do.
+- Why not the PDS's built-in S3 blob store: it needs an HMAC key, and the organization's `constraints/iam.disableServiceAccountKeyCreation` policy forbids service account keys. It would also rely on S3's bulk `DeleteObjects`, which Cloud Storage's S3 API doesn't support.
+- Rollback: the disk copy from before the move is in `/pds/blocks.disk-rollback`. Delete it after 2026-12-07 if nothing's gone wrong. To go back to blobs on disk:
+  1. `sudo systemctl stop pds`.
+  2. Copy any blobs added since the move from the bucket into `/pds/blocks.disk-rollback` (`sudo gcloud storage rsync -r gs://foto-log-pds-blobs /pds/blocks.disk-rollback`).
+  3. `sudo umount /pds/blocks`, comment out the `foto-log-pds-blobs` line in `/etc/fstab`, and delete the drop-in `/etc/systemd/system/pds.service.d/blobs-mount.conf`. Otherwise `pds.service` still requires the mount and won't start, or systemd mounts the bucket again.
+  4. `sudo systemctl daemon-reload`, then `sudo rmdir /pds/blocks && sudo mv /pds/blocks.disk-rollback /pds/blocks`.
+  5. Remove `PDS_BLOBSTORE_DISK_TMP_LOCATION` from `pds.env` if you like (it can stay), `sudo systemctl start pds`, and check that a known image loads with `com.atproto.sync.getBlob`.
+
+### Monitoring the image mount
+
+If gcsfuse dies or hangs, the PDS keeps answering `/xrpc/_health` but can't read or save images. Three things cover that:
+
+- **Canary image.** The test account has a record `com.foto-log.blobtest/canary` (`at://did:plc:uhhurxxaphl5ryfiqkihjuza/com.foto-log.blobtest/canary`) holding a 4×4 black PNG, blob `bafkreigwgjn5estgcqpjxziy2mbykl5lcdjzzo7z5uqxmxgx45y5kh6fym`. Don't delete it: the uptime check and the watchdog read it. Nothing on foto-log.com or Bluesky displays that collection.
+- **Uptime check and alert.** `foto-log-pds-blob` fetches `https://pds.foto-log.com/xrpc/com.atproto.sync.getBlob?did=did:plc:uhhurxxaphl5ryfiqkihjuza&cid=bafkreigwgjn5estgcqpjxziy2mbykl5lcdjzzo7z5uqxmxgx45y5kh6fym` every 5 minutes. The alert "pds.foto-log.com images are failing" fires when it fails from 2+ regions. Both PDS alert filters select their own check by `check_id`, so an image failure doesn't also raise "pds.foto-log.com is down".
+- **Watchdog.** `/usr/local/sbin/pds-blobs-watchdog`, run every minute by `pds-blobs-watchdog.timer` (first run 3 minutes after boot). It checks that `/pds/blocks` is mounted and that the canary can be stat'ed and read within 15 seconds. If not, it:
+  1. stops the PDS;
+  2. stops the mount unit, lazily unmounts and kills any stuck gcsfuse;
+  3. starts `pds-blocks.mount` again and, if the canary reads, starts the PDS.
+
+  It mounts through systemd on purpose: gcsfuse started from the watchdog's own oneshot service would be killed when the service ends. Backoff: at most one repair every 10 minutes, and after 5 failed repairs in a row it stops trying. If a remount fails, it leaves the PDS stopped rather than run it on an empty folder; the uptime checks then alert. State is in `/var/lib/pds-blobs-watchdog`. To re-arm after giving up, delete `failures` there.
+
+  Tested 2026-11-30 by killing gcsfuse: `getBlob` returned 500, the watchdog remounted on its next run, and it returned 200 again about 90 seconds after the kill. The outage was shorter than the 5-minute check period, so the alert didn't fire.
+- **Logs.** The watchdog writes to the journal (`sudo journalctl -u pds-blobs-watchdog -n 20`), which the Ops Agent ships to Cloud Logging (see [Logs](#logs)). The uptime checks are what alert.
+
+## Logs
+
+The Google Cloud Ops Agent (installed 2026-11-30 with Google's `add-google-cloud-ops-agent-repo.sh --also-install`) sends the VM's logs to Cloud Logging, using the VM's service account (`roles/logging.logWriter`, `roles/monitoring.metricWriter`). Its config is `/etc/google-cloud-ops-agent/config.yaml`, a copy of [`infra/pds/ops-agent-config.yaml`](../infra/pds/ops-agent-config.yaml); the agent's default is kept next to it as `config.yaml.default`.
+
+- **System log** (`logName` `syslog`): everything in `/var/log/syslog`, which includes the journal. That covers the watchdog, backups (`pds-backup`), gcsfuse, sshd and unattended-upgrades. In Logs Explorer: `resource.type="gce_instance" logName:"syslog" "pds-blobs-watchdog"`.
+- **Containers** (`logName` `docker`): the JSON logs of `pds`, `caddy` and `watchtower` from `/var/lib/docker/containers/*/*-json.log`, parsed into fields (`jsonPayload.req.url`, `jsonPayload.res.statusCode`, `jsonPayload.msg`, …). Example: `resource.type="gce_instance" logName:"docker" jsonPayload.level>=50` for PDS errors.
+- **Secrets stripped.** The PDS logs request headers on some lines, including `Authorization: Bearer …` access tokens. The `strip_secrets` processor removes `authorization`, `cookie` and `dpop` request headers before anything is sent. Tested with an authenticated request: it arrived in Cloud Logging without the header, and no entry contains "Bearer". The local Docker logs on the VM still have them, readable by root only.
+- **Host metrics** (CPU, memory, disk) go to Cloud Monitoring as `agent.googleapis.com/*`.
+
+The agent reads files from where they end, so logs from before 22:30 UTC on 2026-11-30 aren't in Cloud Logging. Its own repo, `google-cloud-ops-agent-noble-all` on packages.cloud.google.com, isn't in unattended-upgrades: update it with `sudo apt-get install --only-upgrade google-cloud-ops-agent`.
+
+### Updates for gcsfuse
+
+Ubuntu's `unattended-upgrades` is on (daily security updates). `/etc/apt/apt.conf.d/52unattended-gcsfuse` adds Google's gcsfuse repo (`origin=gcsfuse-noble,codename=gcsfuse-noble`), so gcsfuse is upgraded automatically too. A running mount keeps using the old binary, so between 08:30 and 09:00 UTC, after the backup and the snapshot, the watchdog checks whether the running gcsfuse's binary has been replaced. If it has, it remounts, which restarts the PDS for a few seconds.
+
 ## Backups
 
 `/usr/local/sbin/pds-backup`, run by `pds-backup.timer` every night at 07:30 UTC (up to 10 minutes later), before the 08:00 snapshot:
 
-1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `blocks/` (blobs, once there are any), `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`.
+1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`. Not the blobs: they're in the blobs bucket (see the restore steps).
 2. Tars and encrypts it with GPG (AES-256) using a passphrase. The passphrase is in Secret Manager as `pds-backup-passphrase`, with a copy at `/root/.pds-backup-passphrase` (mode 600) for the job.
 3. Uploads it as `gs://foto-log-pds-backups/daily/pds-<UTC timestamp>.tar.gz.gpg` through the Cloud Storage JSON API with `ifGenerationMatch=0`, because `gcloud storage cp` also needs read access.
 
@@ -194,7 +245,14 @@ To restore for real:
 
 1. Download the backup with an owner account: `gcloud storage cp gs://foto-log-pds-backups/daily/… .`.
 2. Get the passphrase from `pds-backup-passphrase`.
-3. Restore onto the VM, or a new one built as in this doc, and start the PDS.
+3. Decrypt it into `/pds` on the VM, or on a new one built as in this doc.
+4. Blobs aren't in the backup; they're in `gs://foto-log-pds-blobs`. Before starting the PDS, set up the mount as in [Images in Cloud Storage](#images-in-cloud-storage):
+   - install gcsfuse;
+   - add the fstab line and create `/pds/blocks` and `/pds/blobtmp`;
+   - add the `blobs-mount.conf` drop-in, then run `systemctl daemon-reload` and `mount /pds/blocks`.
+
+   The VM needs to run as a service account with `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the bucket. On a new VM, also add it to the org policy exception.
+5. Start the PDS. Check that `/xrpc/_health` is ok and that a known image loads through `com.atproto.sync.getBlob`, for example `?did=did:plc:hhecyqmyvil56ejmadyuavc6&cid=bafkreiei5yoixa2smvxprtvqrjoqdyrim4hhj3drymuzuhcfsugik57wdq`, before treating the restore as done.
 
 Caddy will get new certificates.
 

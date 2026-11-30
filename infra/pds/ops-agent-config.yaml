@@ -1,0 +1,45 @@
+# Google Cloud Ops Agent on foto-log-pds (see docs/pds.md, "Logs").
+# Ships the system log (watchdog, backups, gcsfuse, sshd) as the default
+# "syslog" pipeline does, plus the Docker containers' logs (pds, caddy,
+# watchtower). The PDS sometimes logs request headers; Authorization,
+# Cookie and DPoP headers are removed before anything leaves the VM.
+logging:
+  receivers:
+    docker:
+      type: files
+      include_paths:
+        - /var/lib/docker/containers/*/*-json.log
+      record_log_file_path: true
+  processors:
+    docker_line:
+      type: parse_json
+      time_key: time
+      time_format: "%Y-%m-%dT%H:%M:%S.%L%z"
+    app_json:
+      type: parse_json
+      field: log
+    strip_secrets:
+      type: modify_fields
+      fields:
+        jsonPayload.req.headers.authorization:
+          omit_if: jsonPayload.req.headers.authorization =~ ".*"
+        jsonPayload.req.headers.cookie:
+          omit_if: jsonPayload.req.headers.cookie =~ ".*"
+        jsonPayload.req.headers.dpop:
+          omit_if: jsonPayload.req.headers.dpop =~ ".*"
+        jsonPayload.request.headers.Authorization:
+          omit_if: jsonPayload.request.headers.Authorization =~ ".*"
+        jsonPayload.request.headers.Cookie:
+          omit_if: jsonPayload.request.headers.Cookie =~ ".*"
+        jsonPayload.request.headers.Dpop:
+          omit_if: jsonPayload.request.headers.Dpop =~ ".*"
+  service:
+    pipelines:
+      docker:
+        receivers: [docker]
+        processors: [docker_line, app_json, strip_secrets]
+metrics:
+  service:
+    pipelines:
+      default_pipeline:
+        receivers: [hostmetrics]
