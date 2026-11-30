@@ -11,9 +11,10 @@ All in project `foto-log-app`.
 | Resource | Name / value |
 |---|---|
 | VM | `foto-log-pds`, zone `us-central1-a`, e2-small (2 shared vCPU, 2 GB), Ubuntu 24.04 LTS (amd64), Shielded VM (secure boot, vTPM, integrity monitoring), deletion protection on, OS Login, network tag `pds` |
-| Boot disk | `foto-log-pds`, 30 GB pd-balanced. Everything lives on it, including `/pds` (repos, blobs, SQLite) |
+| Boot disk | `foto-log-pds`, 30 GB pd-balanced. `/pds` (SQLite databases, config) lives on it; blobs (images) live in Cloud Storage since 2026-11-30 |
+| Blobs bucket | `gs://foto-log-pds-blobs` (us-central1): uniform access, public access prevention, versioning, noncurrent versions deleted after 30 days. Mounted at `/pds/blocks` with gcsfuse (see [Images in Cloud Storage](#images-in-cloud-storage)) |
 | Static IP | `foto-log-pds-ip` (regional, us-central1): `35.223.75.163`. IPv4 only: the default subnet isn't dual-stack |
-| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
+| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the blobs bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
 | Snapshots | Schedule `foto-log-pds-daily` on the boot disk: daily at 08:00 UTC, kept 7 days, stored in us-central1, kept if the disk is deleted |
 | DNS (Route 53) | `pds.foto-log.com` A `35.223.75.163` and `*.foto-log.com` A `35.223.75.163`, TTL 300. `foto-log.com`, `www` and the Resend records have their own records, so the wildcard doesn't affect them |
 | Cloud DNS zone | `foto-log-acme` for `acme.foto-log.com`, public, only for ACME DNS-01 challenges. Route 53 delegates it (NS `ns-cloud-e1..e4.googledomains.com`) and has `_acme-challenge.foto-log.com` CNAME `_acme-challenge.acme.foto-log.com` |
@@ -21,7 +22,7 @@ All in project `foto-log-app`.
 | Uptime check | `foto-log-pds-health`: GET `https://pds.foto-log.com/xrpc/_health` every 5 minutes, expects `"version"` |
 | Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): 2+ regions failing, to the "foto-log alerts" channel |
 
-Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, snapshots and backups under $1 each, plus egress).
+Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots and backups under $1 each, plus egress).
 
 ### Org policy exception
 
@@ -68,6 +69,8 @@ Ubuntu 24.04's guest agent logs `Failed to reload-or-restart sshd.service` on fi
 | `PDS_EMAIL_FROM_ADDRESS` | `no-reply@foto-log.com` |
 | `PDS_EMAIL_SMTP_URL` | `smtps://resend:<key>@smtp.resend.com:465/`, the key from Secret Manager `resend_api_key` |
 | `PDS_CRAWLERS` | `https://bsky.network` (empty during Phase 1; set and crawl requested 2026-11-30) |
+| `PDS_BLOBSTORE_DISK_LOCATION` | `/pds/blocks`, the gcsfuse mount of `gs://foto-log-pds-blobs` |
+| `PDS_BLOBSTORE_DISK_TMP_LOCATION` | `/pds/blobtmp`, on the local disk (uploads in progress) |
 | `PDS_BLOB_UPLOAD_LIMIT` | `314572800` (installer default) |
 | others | installer defaults: PLC `https://plc.directory`, Bluesky AppView and moderation service, rate limits on |
 
@@ -164,11 +167,21 @@ sudo docker compose -f /pds/compose.yaml up -d caddy
 
 The build takes several minutes on the e2-small. `pdsadmin update` downloads a fresh `compose.yaml` from the PDS repo, which would put stock Caddy back and break the wildcard certificate: after running it, restore the `caddy` image and label.
 
+## Images in Cloud Storage
+
+Since 2026-11-30, blobs (photos, avatars, page images) are stored in `gs://foto-log-pds-blobs`, not on the VM's disk. The PDS still uses its disk blob store: `/pds/blocks` is the bucket mounted with [gcsfuse](https://cloud.google.com/storage/docs/gcsfuse-quickstart-mount-bucket) (from Google's apt repo, `gcsfuse-noble`), using the VM's service account, so there are no keys.
+
+- Layout, one folder per account: `<did>/<cid>` (for example `did:plc:hhecyqmyvil56ejmadyuavc6/bafkrei…`), and `quarantine/<did>/<cid>` for taken-down blobs. Uploads in progress stay on the local disk in `/pds/blobtmp` until the record that uses them is saved.
+- Mount: `/etc/fstab` line `foto-log-pds-blobs /pds/blocks gcsfuse rw,_netdev,allow_other,implicit_dirs,file_mode=644,dir_mode=755,…` (systemd unit `pds-blocks.mount`). `pds.service` has a drop-in (`/etc/systemd/system/pds.service.d/blobs-mount.conf`) that requires the mount, so the PDS never starts on an empty folder. Tested with a reboot.
+- Versioning: a deleted blob stays as a noncurrent version for 30 days. That's the recovery window, and it also means a photo a member deletes is kept that long.
+- Why not the PDS's built-in S3 blob store: it needs an HMAC key, and the organization's `constraints/iam.disableServiceAccountKeyCreation` policy forbids service account keys. It would also rely on S3's bulk `DeleteObjects`, which Cloud Storage's S3 API doesn't support.
+- Rollback: the disk copy from before the move is in `/pds/blocks.disk-rollback`. To go back, stop the PDS, unmount `/pds/blocks` and comment out its fstab line, then rsync any new blobs down from the bucket and move the folder back. Delete it after 2026-12-07 if nothing's gone wrong.
+
 ## Backups
 
 `/usr/local/sbin/pds-backup`, run by `pds-backup.timer` every night at 07:30 UTC (up to 10 minutes later), before the 08:00 snapshot:
 
-1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `blocks/` (blobs, once there are any), `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`.
+1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`. Not the blobs: they're in the versioned blobs bucket.
 2. Tars and encrypts it with GPG (AES-256) using a passphrase. The passphrase is in Secret Manager as `pds-backup-passphrase`, with a copy at `/root/.pds-backup-passphrase` (mode 600) for the job.
 3. Uploads it as `gs://foto-log-pds-backups/daily/pds-<UTC timestamp>.tar.gz.gpg` through the Cloud Storage JSON API with `ifGenerationMatch=0`, because `gcloud storage cp` also needs read access.
 
