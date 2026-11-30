@@ -173,15 +173,20 @@ Since 2026-11-30, blobs (photos, avatars, page images) are stored in `gs://foto-
 
 - Layout, one folder per account: `<did>/<cid>` (for example `did:plc:hhecyqmyvil56ejmadyuavc6/bafkrei…`), and `quarantine/<did>/<cid>` for taken-down blobs. Uploads in progress stay on the local disk in `/pds/blobtmp` until the record that uses them is saved.
 - Mount: `/etc/fstab` line `foto-log-pds-blobs /pds/blocks gcsfuse rw,_netdev,allow_other,implicit_dirs,file_mode=644,dir_mode=755,…` (systemd unit `pds-blocks.mount`). `pds.service` has a drop-in (`/etc/systemd/system/pds.service.d/blobs-mount.conf`) that requires the mount, so the PDS never starts on an empty folder. Tested with a reboot.
-- Versioning: a deleted blob stays as a noncurrent version for 30 days. That's the recovery window, and it also means a photo a member deletes is kept that long.
+- Deleted blobs: gcsfuse deletes the exact object version, so a deleted blob doesn't become a noncurrent version. It goes to the bucket's soft delete for 7 days (the Cloud Storage default), where `gcloud storage ls --soft-deleted` lists it and `gcloud storage restore` brings it back. That's the recovery window, and also how long a photo a member deletes is kept. Versioning (noncurrent versions kept 30 days) covers objects that are overwritten, which the PDS doesn't normally do.
 - Why not the PDS's built-in S3 blob store: it needs an HMAC key, and the organization's `constraints/iam.disableServiceAccountKeyCreation` policy forbids service account keys. It would also rely on S3's bulk `DeleteObjects`, which Cloud Storage's S3 API doesn't support.
-- Rollback: the disk copy from before the move is in `/pds/blocks.disk-rollback`. To go back, stop the PDS, unmount `/pds/blocks` and comment out its fstab line, then rsync any new blobs down from the bucket and move the folder back. Delete it after 2026-12-07 if nothing's gone wrong.
+- Rollback: the disk copy from before the move is in `/pds/blocks.disk-rollback`. Delete it after 2026-12-07 if nothing's gone wrong. To go back to blobs on disk:
+  1. `sudo systemctl stop pds`.
+  2. Copy any blobs added since the move from the bucket into `/pds/blocks.disk-rollback` (`sudo gcloud storage rsync -r gs://foto-log-pds-blobs /pds/blocks.disk-rollback`).
+  3. `sudo umount /pds/blocks`, comment out the `foto-log-pds-blobs` line in `/etc/fstab`, and delete the drop-in `/etc/systemd/system/pds.service.d/blobs-mount.conf`. Otherwise `pds.service` still requires the mount and won't start, or systemd mounts the bucket again.
+  4. `sudo systemctl daemon-reload`, then `sudo rmdir /pds/blocks && sudo mv /pds/blocks.disk-rollback /pds/blocks`.
+  5. Remove `PDS_BLOBSTORE_DISK_TMP_LOCATION` from `pds.env` if you like (it can stay), `sudo systemctl start pds`, and check that a known image loads with `com.atproto.sync.getBlob`.
 
 ## Backups
 
 `/usr/local/sbin/pds-backup`, run by `pds-backup.timer` every night at 07:30 UTC (up to 10 minutes later), before the 08:00 snapshot:
 
-1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`. Not the blobs: they're in the versioned blobs bucket.
+1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`. Not the blobs: they're in the blobs bucket (see the restore steps).
 2. Tars and encrypts it with GPG (AES-256) using a passphrase. The passphrase is in Secret Manager as `pds-backup-passphrase`, with a copy at `/root/.pds-backup-passphrase` (mode 600) for the job.
 3. Uploads it as `gs://foto-log-pds-backups/daily/pds-<UTC timestamp>.tar.gz.gpg` through the Cloud Storage JSON API with `ifGenerationMatch=0`, because `gcloud storage cp` also needs read access.
 
@@ -207,7 +212,14 @@ To restore for real:
 
 1. Download the backup with an owner account: `gcloud storage cp gs://foto-log-pds-backups/daily/… .`.
 2. Get the passphrase from `pds-backup-passphrase`.
-3. Restore onto the VM, or a new one built as in this doc, and start the PDS.
+3. Decrypt it into `/pds` on the VM, or on a new one built as in this doc.
+4. Blobs aren't in the backup; they're in `gs://foto-log-pds-blobs`. Before starting the PDS, set up the mount as in [Images in Cloud Storage](#images-in-cloud-storage):
+   - install gcsfuse;
+   - add the fstab line and create `/pds/blocks` and `/pds/blobtmp`;
+   - add the `blobs-mount.conf` drop-in, then run `systemctl daemon-reload` and `mount /pds/blocks`.
+
+   The VM needs to run as a service account with `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the bucket. On a new VM, also add it to the org policy exception.
+5. Start the PDS. Check that `/xrpc/_health` is ok and that a known image loads through `com.atproto.sync.getBlob`, for example `?did=did:plc:hhecyqmyvil56ejmadyuavc6&cid=bafkreiei5yoixa2smvxprtvqrjoqdyrim4hhj3drymuzuhcfsugik57wdq`, before treating the restore as done.
 
 Caddy will get new certificates.
 
