@@ -23,6 +23,7 @@ import { memberPageLook } from "@/lib/member-settings";
 import { getMemberSettings } from "@/lib/member-settings-server";
 import { type CalendarPhoto, photoDayRange, photosBetween } from "@/lib/photo-calendar-server";
 import { displayName, photoCalendarPath, photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
+import CdnImg from "@/app/components/CdnImg";
 
 type Props = {
   params: Promise<{ actor: string }>;
@@ -228,8 +229,7 @@ async function WeekView({ owner, sunday, range }: { owner: Member; sunday: strin
 function Thumb({ owner, photo, label }: { owner: Member; photo: CalendarPhoto; label: string }) {
   return (
     <Link href={photoKeyPath(owner, photo.rkey)} className="calendar-photo" title={label}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={thumbnailUrl(owner.did, photo.imageCid)} alt={photo.alt || `Photo from ${label}`} loading="lazy" />
+      <CdnImg src={thumbnailUrl(owner.did, photo.imageCid)} alt={photo.alt || `Photo from ${label}`} loading="lazy" />
     </Link>
   );
 }

@@ -26,6 +26,8 @@ import {
   photoKeyPath,
   thumbnailUrl,
 } from "@/lib/photos/urls";
+import CdnBackground from "@/app/components/CdnBackground";
+import CdnImg from "@/app/components/CdnImg";
 
 /** Formats a YYYY-MM-DD calendar date, e.g. "October 14, 2026". It's a date, not an instant. */
 export function formatDay(date: string) {
@@ -156,8 +158,7 @@ export default function MemberPage(props: MemberPageProps) {
                       aria-current={p.rkey === photo?.rkey ? "page" : undefined}
                       aria-label={p.record.alt ? undefined : `Photo from ${formatShortDay(p.record.displayDate)}`}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={thumbnailUrl(owner.did, p.record.image.ref.toString())} alt={p.record.alt ?? ""} loading="lazy" />
+                      <CdnImg src={thumbnailUrl(owner.did, p.record.image.ref.toString())} alt={p.record.alt ?? ""} loading="lazy" />
                     </Link>
                     <time className="date" dateTime={p.record.displayDate}>
                       {formatShortDay(p.record.displayDate)}
@@ -228,10 +229,6 @@ export function MemberFrame({
     "--m-bg": look.backgroundColor,
     "--m-fg": look.textColor,
     "--m-link": look.linkColor,
-    ...(wallpaper && {
-      // The URL is built from a DID and a CID, neither of which can contain quotes.
-      backgroundImage: `url("${memberImageUrl(owner.did, wallpaper.cid)}")`,
-    }),
   } as CSSProperties;
   const wallpaperClass = wallpaper ? (images?.wallpaperMode === "fill" ? " wallpaper-fill" : " wallpaper-tile") : "";
   // The site header sits outside this component, so give it the member's
@@ -242,7 +239,11 @@ export function MemberFrame({
     : "";
 
   return (
-    <div className={`member-theme${wallpaperClass}`} style={theme}>
+    <CdnBackground
+      className={`member-theme${wallpaperClass}`}
+      style={theme}
+      url={wallpaper ? memberImageUrl(owner.did, wallpaper.cid) : null}
+    >
       {headerStyle && <style>{headerStyle}</style>}
       <div className="member-box">
         <header className={titleImage ? "member-title has-image" : "member-title"}>
@@ -250,8 +251,7 @@ export function MemberFrame({
             <Link href={memberPath(owner)} className="member-title-link">
               {titleImage ? (
                 // The text title is the alt text, so it shows if the image doesn't load.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <CdnImg
                   className="title-image"
                   src={memberImageUrl(owner.did, titleImage.cid)}
                   alt={look.title}
@@ -272,7 +272,7 @@ export function MemberFrame({
           <Link href="/login">Sign in</Link> to start your own fotolog.
         </p>
       )}
-    </div>
+    </CdnBackground>
   );
 }
 
@@ -313,8 +313,7 @@ function CenterPhoto({
         )}
       </nav>
 
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      <CdnImg
         className="photo"
         src={imageUrl(owner.did, record.image.ref.toString())}
         alt={record.alt ?? ""}

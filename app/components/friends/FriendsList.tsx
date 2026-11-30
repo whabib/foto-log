@@ -3,6 +3,7 @@ import { type FriendRow, type FriendSort, sortFriends, timeAgo } from "@/lib/fri
 import type { Member } from "@/lib/member-resolve-server";
 import { displayName, friendsPath, memberPath } from "@/lib/photos/urls";
 import FriendButton from "./FriendButton";
+import CdnImg from "@/app/components/CdnImg";
 
 /** The full Friends/Favorites list: one row per friend, with a Remove link for the owner. */
 export default function FriendsList({
@@ -49,8 +50,7 @@ export default function FriendsList({
               <li key={r.did}>
                 <Link href={href} className="friend-photo" aria-label={`${name}'s fotolog`}>
                   {r.latest ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={r.latest.thumbnail} alt={r.latest.alt} loading="lazy" />
+                    <CdnImg src={r.latest.thumbnail} alt={r.latest.alt} loading="lazy" />
                   ) : (
                     <span className="friend-no-photo">No photos yet</span>
                   )}

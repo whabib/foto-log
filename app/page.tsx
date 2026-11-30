@@ -6,6 +6,7 @@ import { type IndexedPhoto, recentPhotos } from "@/lib/photo-index-server";
 import { displayName, imageUrl, memberPath, photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
 import { mostViewedFotologs, photoOfTheDay } from "@/lib/views-server";
 import { log } from "@/lib/log";
+import CdnImg from "@/app/components/CdnImg";
 
 export const dynamic = "force-dynamic";
 
@@ -79,8 +80,7 @@ export default async function Home() {
           {day && dayOwner ? (
             <figure className="home-day">
               <Link href={photoKeyPath(dayOwner, day.rkey)} aria-label={`${displayName(dayOwner)}'s photo`}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={imageUrl(day.did, day.imageCid)} alt={day.alt ?? ""} />
+                <CdnImg src={imageUrl(day.did, day.imageCid)} alt={day.alt ?? ""} />
               </Link>
               <figcaption>
                 <Link href={memberPath(dayOwner)}>{displayName(dayOwner)}</Link>

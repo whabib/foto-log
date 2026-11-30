@@ -4,6 +4,7 @@ import { type ReactNode, startTransition, useEffect, useState } from "react";
 import { reauthorize } from "@/app/login/actions";
 import { type PreparedImage, prepareImage } from "@/lib/client/prepare-image";
 import type { ProfileImageField } from "@/lib/member-profile";
+import CdnImg from "@/app/components/CdnImg";
 
 /** A change to one image, waiting for the settings form's Save. */
 export type PendingImage = { kind: "none" } | { kind: "set"; image: PreparedImage } | { kind: "remove" };
@@ -126,8 +127,7 @@ export default function MemberImageField({
         {shown && renderPreview ? (
           renderPreview(shown)
         ) : shown ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={shown} alt={alt} />
+          <CdnImg src={shown} alt={alt} />
         ) : (
           <span className="muted">{pending.kind === "remove" ? "Removed when you save" : "None"}</span>
         )}
