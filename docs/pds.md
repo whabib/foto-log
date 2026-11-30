@@ -107,7 +107,7 @@ Test account: `pdstest.foto-log.com`, `did:plc:uhhurxxaphl5ryfiqkihjuza`, email 
 - `describeServer`: `did:web:pds.foto-log.com`, `availableUserDomains: [".foto-log.com"]`, `inviteCodeRequired: true`, contact `abuse@foto-log.com`.
 - `/.well-known/oauth-authorization-server`: issuer `https://pds.foto-log.com`, `prompt_values_supported: none, login, consent, select_account, create`.
 - PLC: the test account's DID document points at `https://pds.foto-log.com` with handle `at://pdstest.foto-log.com`.
-- Email: `requestEmailConfirmation` for the test account returned 200, with no SMTP error in the PDS log. Delivery to `abuse@foto-log.com` not yet confirmed.
+- Email: `requestEmailConfirmation` for the test account returned 200, and the confirmation email arrived at `abuse@foto-log.com` (sent through Resend from `no-reply@foto-log.com`).
 
 ## Phase 2 (not done)
 
