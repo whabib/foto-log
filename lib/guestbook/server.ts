@@ -19,6 +19,7 @@ import {
   type WhoCanSignChoice,
 } from "./entries";
 import { log } from "@/lib/log";
+import { blueskyAvatar } from "@/lib/bsky-profile";
 
 const APPVIEW = "https://public.api.bsky.app";
 const POST_COLLECTION = "app.bsky.feed.post";
@@ -158,11 +159,13 @@ export async function signGuestbook(
   });
 
   // The AppView takes a moment to index the reply; show it right away on
-  // this instance and count it toward the cap until it's indexed.
+  // this instance and count it toward the cap until it's indexed. Look up
+  // the signer's avatar so the entry doesn't show a blank one meanwhile.
+  const avatar = await blueskyAvatar(user.did);
   const entry: GuestbookEntry = {
     uri: data.uri,
     cid: data.cid,
-    author: { did: user.did, handle: user.handle ?? user.did, displayName: null, avatar: null },
+    author: { did: user.did, handle: user.handle ?? user.did, displayName: null, avatar },
     text: rt.text,
     facets: facets.length ? facets : undefined,
     createdAt,
