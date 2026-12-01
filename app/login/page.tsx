@@ -31,8 +31,9 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </p>
       )}
       <p className="muted">
-        Use your Bluesky account, or any account on the AT Protocol. Your photos are stored in
-        your own account, not on foto-log.
+        Use your Bluesky account, or any account on the AT Protocol. Your photos are stored wherever your
+        account is hosted (Bluesky if you are using a Bluesky account or here on Foto-log if you signed up
+        here).
       </p>
       {message && (
         <p className="error" role="alert">
@@ -57,9 +58,18 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </p>
         <button type="submit">Sign in</button>
       </form>
-      {!adding && (
+      {adding ? (
+        <>
+          <p className="login-or" aria-hidden="true">
+            <span>Or</span>
+          </p>
+          <Link href="/signup" className="login-secondary">
+            Create a Fotolog-hosted account
+          </Link>
+        </>
+      ) : (
         <p className="hint">
-          New here? <Link href="/signup">Create a foto-log account</Link>.
+          Don&rsquo;t have a Bluesky account? <Link href="/signup">Create a foto-log account</Link>.
         </p>
       )}
     </main>

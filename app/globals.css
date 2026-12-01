@@ -287,6 +287,37 @@ a {
   margin-top: 24px;
 }
 
+/* "Or" between signing in and creating an account. */
+.login-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0;
+  color: var(--muted);
+}
+
+.login-or::before,
+.login-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+.login-secondary {
+  display: block;
+  text-align: center;
+  font-weight: 600;
+  padding: 10px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.login-secondary:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
 .welcome-continue {
   display: inline-block;
   margin-top: 16px;
@@ -1395,8 +1426,9 @@ body:has(.member-theme) .account-menu li button:hover {
   }
 }
 
+/* Wide enough for the Settings menu (with Group Management) on one line. */
 .settings-page {
-  max-width: 560px;
+  max-width: 880px;
   margin: 32px auto;
   padding: 0 16px;
 }

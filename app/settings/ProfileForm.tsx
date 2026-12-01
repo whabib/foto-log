@@ -17,8 +17,8 @@ export default function ProfileForm({
 }: {
   initial: Values;
   countries: { code: string; name: string }[];
-  /** The member's Fotolog name and Bluesky handle, and which one they're shown by. */
-  identity: { name: string | null; handle: string | null; primary: "fotolog" | "bluesky" };
+  /** The member's Fotolog name and handle (and what to call it), and which one they're shown by. */
+  identity: { name: string | null; handle: string | null; handleKind: string; primary: "fotolog" | "bluesky" };
   /** Where a successful save takes the member (only after first sign-up); otherwise they stay. */
   next?: string;
 }) {
@@ -73,6 +73,7 @@ export default function ProfileForm({
         <FotologNameField
           name={identity.name}
           handle={identity.handle}
+          handleKind={identity.handleKind}
           primary={primary}
           onPrimaryChange={setPrimary}
           disabled={pending}
