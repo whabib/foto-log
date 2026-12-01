@@ -38,7 +38,7 @@ export default async function Header() {
         </div>
       ) : (
         <span className="account account-links">
-          <Link href="/login">Sign in</Link> or <Link href="/signup">Sign up!</Link>
+          <Link href="/login">Sign In</Link> or <Link href="/signup">Create an Account</Link>
         </span>
       )}
     </header>
