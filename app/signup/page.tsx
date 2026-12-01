@@ -23,8 +23,9 @@ export default async function SignUpPage() {
       ) : (
         <p className="error" role="status">
           {gate.reason === "closed"
-            ? "Sign-up is closed right now. Please check back later."
-            : "Today's sign-ups are full. Please try again tomorrow."}
+            ? "New foto-log accounts are closed right now. Please check back later."
+            : "Today's new foto-log accounts are all taken. Please try again tomorrow."}{" "}
+          You can still join foto-log now with a Bluesky account: <Link href="/login">sign in</Link>.
         </p>
       )}
       <p className="hint">

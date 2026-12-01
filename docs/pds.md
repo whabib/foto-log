@@ -134,7 +134,7 @@ The day runs midnight to midnight, New York time. Defaults: sign-up on, 20 a day
 - "Remove the daily limit" / "Restore the daily limit".
 - "Turn sign-up off" / "Turn sign-up on".
 
-The switches live in the one-row table `signup_settings`, with who last changed them and when; each change is also logged ("Sign-up settings changed"). /signup tells people when sign-up is closed or today's sign-ups are full.
+The cap and the switches only cover new accounts on pds.foto-log.com, made at /signup. People with a Bluesky account, or one on any other PDS, sign in and join foto-log as before, uncapped, even when sign-up is off or full; the page says so. The switches live in the one-row table `signup_settings`, with who last changed them and when; each change is also logged ("Sign-up settings changed"). /signup tells people when sign-up is closed or today's sign-ups are full.
 
 ### The PDS admin password in the web app
 
