@@ -9,6 +9,8 @@ type Props = {
   /** The member's Fotolog name, once set. */
   name: string | null;
   handle: string | null;
+  /** What to call the handle, from where the account is hosted: "Bluesky handle", "foto-log handle" or "handle". */
+  handleKind: string;
   /** Which name the member is shown by; part of the settings form's Save. */
   primary: "fotolog" | "bluesky";
   onPrimaryChange: (p: "fotolog" | "bluesky") => void;
@@ -20,9 +22,9 @@ type Check = { name: string; message: string; ok: boolean } | null;
 /**
  * The member's Fotolog name. Before it's set: a box with a live check and a
  * Set button, which saves it at once since it can only be done once. After:
- * the choice of showing it or the Bluesky handle, saved with the form.
+ * the choice of showing it or the handle, saved with the form.
  */
-export default function FotologNameField({ name, handle, primary, onPrimaryChange, disabled }: Props) {
+export default function FotologNameField({ name, handle, handleKind, primary, onPrimaryChange, disabled }: Props) {
   if (name) {
     return (
       <fieldset className="field">
@@ -47,16 +49,16 @@ export default function FotologNameField({ name, handle, primary, onPrimaryChang
             checked={primary === "bluesky"}
             onChange={() => onPrimaryChange("bluesky")}
           />
-          {handle ? `@${handle}` : "Your Bluesky handle"} <span className="optional">(Bluesky handle)</span>
+          {handle ? `@${handle}` : `Your ${handleKind}`} <span className="optional">({handleKind})</span>
         </label>
         <p className="hint">Links to either name keep working and lead to the one you choose.</p>
       </fieldset>
     );
   }
-  return <NameClaim handle={handle} disabled={disabled} />;
+  return <NameClaim handle={handle} handleKind={handleKind} disabled={disabled} />;
 }
 
-function NameClaim({ handle, disabled }: { handle: string | null; disabled?: boolean }) {
+function NameClaim({ handle, handleKind, disabled }: { handle: string | null; handleKind: string; disabled?: boolean }) {
   const router = useRouter();
   const [input, setInput] = useState("");
   const [check, setCheck] = useState<Check>(null);
@@ -91,8 +93,8 @@ function NameClaim({ handle, disabled }: { handle: string | null; disabled?: boo
     const warning =
       `Set your Fotolog name to "${normalized}"?\n\n` +
       "You can only set it once, and it can never be changed or given up. " +
-      "It becomes your address on foto-log (foto-log.com/@" + normalized + ") and is shown instead of your Bluesky handle. " +
-      "You can switch back to showing your Bluesky handle at any time.";
+      "It becomes your address on foto-log (foto-log.com/@" + normalized + ") and is shown instead of your " + handleKind + ". " +
+      "You can switch back to showing your " + handleKind + " at any time.";
     if (!confirm(warning)) return;
     setError(null);
     startSaving(async () => {
@@ -107,7 +109,7 @@ function NameClaim({ handle, disabled }: { handle: string | null; disabled?: boo
       <label htmlFor="fotologName">Fotolog name</label>
       <p className="hint">
         You can optionally pick a one-word name to use on foto-log instead of{" "}
-        {handle ? <strong>@{handle}</strong> : "your Bluesky handle"}. Use{" "}
+        {handle ? <strong>@{handle}</strong> : `your ${handleKind}`}. Use{" "}
         {NAME_MIN} to {NAME_MAX} letters, numbers and underscores. You can only set it once.
       </p>
       <div className="name-row">
