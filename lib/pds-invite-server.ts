@@ -18,7 +18,9 @@ export type InviteCheck =
  * and not another member's Fotolog name (or one held for a member who left).
  */
 export async function checkInviteHandle(input: string): Promise<InviteCheck> {
-  const label = normalizeName(input).replace(new RegExp(`${PDS_HANDLE_SUFFIX.replace(/\./g, "\\.")}$`), "");
+  const typed = normalizeName(input);
+  // "name" or "name.foto-log.com" both mean the label "name".
+  const label = typed.endsWith(PDS_HANDLE_SUFFIX) ? typed.slice(0, -PDS_HANDLE_SUFFIX.length) : typed;
   const problem = handleLabelProblem(label);
   if (problem) return { ok: false, message: problem };
   const name = nameForHandleLabel(label);
