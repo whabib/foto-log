@@ -18,13 +18,13 @@ export function fetchFromPds(url: URL): Promise<Response> {
   return safeFetch(url, { redirect: "error", cache: "no-store" });
 }
 
-/** Like fetchFromPds, POSTing `body` as JSON. */
-export function postToPds(url: URL, body: unknown): Promise<Response> {
+/** Like fetchFromPds, POSTing `body` as JSON, with any extra `headers`. */
+export function postToPds(url: URL, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return safeFetch(url, {
     method: "POST",
     redirect: "error",
     cache: "no-store",
-    headers: { "content-type": "application/json" },
+    headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
 }

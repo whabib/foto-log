@@ -255,6 +255,38 @@ a {
   cursor: pointer;
 }
 
+/* Sign-up: the name box with ".foto-log.com" after it, and room between fields. */
+.signup-form .handle-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.signup-form .handle-input input {
+  flex: 1;
+  min-width: 0;
+}
+
+.signup-form .handle-suffix {
+  color: var(--muted, inherit);
+  white-space: nowrap;
+}
+
+.signup-form input + .error,
+.signup-form .handle-input + p,
+.signup-form input + label,
+.signup-form .error + label {
+  margin-top: 6px;
+}
+
+.signup-form label:not(:first-of-type) {
+  margin-top: 16px;
+}
+
+.signup-form button {
+  margin-top: 24px;
+}
+
 .welcome-continue {
   display: inline-block;
   margin-top: 16px;
@@ -2114,4 +2146,11 @@ body:has(.member-theme) .account-menu li button:hover {
 
 .home .friend-cards li {
   text-align: center;
+}
+
+.admin-signup-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 16px;
 }

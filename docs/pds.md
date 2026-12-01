@@ -1,6 +1,6 @@
 # PDS (pds.foto-log.com)
 
-foto-log's own ATProto PDS, so people can get an account (and a `name.foto-log.com` handle) hosted by foto-log instead of Bluesky. Set up 2026-11-30 in two phases: Phase 1, one invite-only PDS on a small VM at `https://pds.foto-log.com`; Phase 2, `name.foto-log.com` handles, announcing it to Bluesky's relay, and backups. It's still invite-only. What's left is at the end.
+foto-log's own ATProto PDS, so people can get an account (and a `name.foto-log.com` handle) hosted by foto-log instead of Bluesky. Set up 2026-11-30 in two phases: Phase 1, one invite-only PDS on a small VM at `https://pds.foto-log.com`; Phase 2, `name.foto-log.com` handles, announcing it to Bluesky's relay, and backups. Since Phase 3, people sign up at foto-log.com/signup, with a daily cap (see [Signing up](#signing-up)). What's left is at the end.
 
 It runs the stock [bluesky-social/pds](https://github.com/bluesky-social/pds) installer: Docker Compose with `caddy` (TLS), `pds` (`ghcr.io/bluesky-social/pds:0.4`) and `watchtower` (updates the images nightly). The one change is the Caddy image: foto-log builds its own with the Google Cloud DNS module, for the wildcard certificate (see [HTTPS for handles](#https-for-handles)).
 
@@ -66,7 +66,7 @@ Ubuntu 24.04's guest agent logs `Failed to reload-or-restart sshd.service` on fi
 |---|---|
 | `PDS_HOSTNAME` | `pds.foto-log.com` |
 | `PDS_SERVICE_HANDLE_DOMAINS` | `.foto-log.com` (handles are `name.foto-log.com`) |
-| `PDS_INVITE_REQUIRED` | `true` |
+| `PDS_INVITE_REQUIRED` | `true`, so accounts can only be made with a code, and only foto-log.com/signup hands them out (see [Signing up](#signing-up)) |
 | `PDS_CONTACT_EMAIL_ADDRESS` | `abuse@foto-log.com` |
 | `PDS_EMAIL_FROM_ADDRESS` | `no-reply@foto-log.com` |
 | `PDS_EMAIL_SMTP_URL` | `smtps://resend:<key>@smtp.resend.com:465/`, the key from Secret Manager `resend_api_key` |
@@ -107,27 +107,51 @@ Copied from `pds.env` into Secret Manager without passing through a terminal or 
 
 `pds.env` on the VM is the copy the PDS reads; if you rotate one there, add a new version here too.
 
-## Accounts and invites
+## Accounts and sign-up
 
-### Inviting someone
+### Signing up
 
-1. On foto-log.com, an admin opens **Admin → Invite someone** (`/admin/invite`) and enters the handle the person wants. The page checks that the name:
-   - is a valid handle label (see [Handles and Fotolog names](#handles-and-fotolog-names));
-   - isn't reserved;
-   - isn't already a handle on the PDS;
-   - isn't another member's Fotolog name, or one held for a member who left;
-   - passes the PDS's own handle rules: its long reserved list (e.g. `ftp`), its slur filter and its length limits. There's no public endpoint for those, so the check calls `com.atproto.server.createAccount` with a deliberately invalid invite code. The PDS checks the handle before the code and the code before creating anything, so the answer is either a handle error (`HandleNotAvailable`, `InvalidHandle`) or `InvalidInviteCode` (handle fine). It only does this after `describeServer` confirms invites are required, so it can never create an account.
-2. If it's OK, the page shows the command that mints a single-use code from the Mac (through IAP, so the web app never holds the PDS admin password):
+People sign up at **foto-log.com/signup**. They pick a name (the handle `name.foto-log.com`), an email address and a password, and foto-log creates the account on the PDS for them:
 
-   ```sh
-   gcloud compute ssh foto-log-pds --project=foto-log-app --zone=us-central1-a --tunnel-through-iap --command='sudo pdsadmin create-invite-code'
-   ```
+1. As they type, the name is checked (`checkSignupHandle` in `lib/signup-server.ts`). It must be a valid handle label and not reserved (see [Handles and Fotolog names](#handles-and-fotolog-names)). It also can't be an existing handle on the PDS, a member's recorded handle, or another member's Fotolog name (or one held for a member who left).
+2. On submit, the form checks the email and passwords, then applies a per-IP limit: 3 attempts an hour. IPs are stored only as a keyed hash, in `signup_attempt`.
+3. `createPdsAccount` takes the `pds-signup` advisory lock, so one sign-up at a time can't overshoot the cap. Under the lock it:
+   1. checks that sign-up is on and today's count is under the cap;
+   2. checks the name again;
+   3. mints a single-use invite code (`com.atproto.server.createInviteCode`, `useCount: 1`, admin basic auth with `PDS_ADMIN_PASSWORD`);
+   4. calls `com.atproto.server.createAccount` with it.
 
-3. Send them the code. They go to foto-log.com/signup, press "Create your foto-log account", and the PDS's own form asks for the code, an email, a password and the handle.
+   On success it records the account in `pds_signup`. A refused or failed createAccount doesn't count, and its code is never used. Passwords and the admin password are never logged.
+4. The session createAccount returns isn't used. foto-log starts OAuth sign-in with the new handle filled in. The person enters their password once more on the PDS's sign-in page and lands on /welcome as usual.
 
-The PDS doesn't reserve a handle for a code, so check again if they take a while.
+The PDS itself keeps `PDS_INVITE_REQUIRED=true`. Nobody can skip foto-log's cap by signing up on pds.foto-log.com directly, or in the Bluesky app, because only foto-log has codes.
 
-Other ways to mint a code, from the Mac (the admin password stays out of the terminal):
+### Daily cap and admin controls
+
+The day runs midnight to midnight, New York time. Defaults: sign-up on, 20 a day. The admin page (**Admin → Sign-up**) shows today's count against the cap and has three buttons:
+
+- "Allow 20 more today": raises only today's cap, by 20 each press.
+- "Remove the daily limit" / "Restore the daily limit".
+- "Turn sign-up off" / "Turn sign-up on".
+
+The switches live in the one-row table `signup_settings`, with who last changed them and when; each change is also logged ("Sign-up settings changed"). /signup tells people when sign-up is closed or today's sign-ups are full.
+
+### The PDS admin password in the web app
+
+`createPdsAccount` needs `PDS_ADMIN_PASSWORD`, which is full admin of the PDS: the PDS has no narrower credential for minting codes. Without it, /signup says sign-up isn't available, and the admin page says so too. Wiring it into Cloud Run needs two steps, which need Warren's OK:
+
+```sh
+# Let the web app's runtime service account read the one secret.
+gcloud secrets add-iam-policy-binding pds-admin-password --project=foto-log-app \
+  --member=serviceAccount:foto-log-web@foto-log-app.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+# Mount it on the service (rolls out a new revision).
+gcloud run services update foto-log-web --region=us-central1 --project=foto-log-app \
+  --update-secrets=PDS_ADMIN_PASSWORD=pds-admin-password:latest
+```
+
+### Other admin tools
+
+Mint a code by hand from the Mac (the admin password stays out of the terminal):
 
 ```sh
 curl -s -u "admin:$(gcloud secrets versions access latest --secret=pds-admin-password --project=foto-log-app)" \
@@ -138,8 +162,6 @@ curl -s -u "admin:$(gcloud secrets versions access latest --secret=pds-admin-pas
 or on the VM: `sudo pdsadmin create-invite-code`. `sudo pdsadmin help` lists the rest (account list, takedowns, password resets).
 
 Test account: `pdstest.foto-log.com`, `did:plc:uhhurxxaphl5ryfiqkihjuza`, email `abuse@foto-log.com`, password in `pds-test-account-password`.
-
-People sign up at foto-log.com/signup. The page starts OAuth with `prompt=create` against `https://pds.foto-log.com`, so the PDS shows its create-account form first. When they finish, they come back signed in to foto-log. They can also sign up in the Bluesky app (Create account → hosting provider → custom → `pds.foto-log.com`) and then sign in to foto-log with their handle.
 
 ### Handles and Fotolog names
 
@@ -153,7 +175,7 @@ Handles on this PDS (`name.foto-log.com`) and Fotolog names (foto-log.com/@name)
 - **Settings:** Settings refuses a Fotolog name whose `name.foto-log.com` already belongs to another account. It checks two sources: the PDS, through `com.atproto.identity.resolveHandle`, and foto-log's own record of members' handles. The PDS doesn't resolve deactivated accounts, so foto-log's record covers those, as long as they've signed in to foto-log once. If the PDS can't be reached, Settings refuses rather than guess. Gap: an account that deactivates before ever using foto-log could lose its name to someone else; the backstop then asks it to pick another handle.
 - **Verified handle required:** an account on pds.foto-log.com (the session's audience) must have a verified handle at sign-in. Otherwise the sign-in fails, so the next check can't be skipped.
 - **Handle changes:** when Jetstream reports that a member changed their handle to a clashing `name.foto-log.com`, all their sessions end. The sign-in check then keeps them out.
-- **Backstop:** if a new `name.foto-log.com` account signs in while `name` is another member's Fotolog name, or held for a member who left, foto-log doesn't sign it in. It ends its session and shows /signup/taken, which asks the person to change their handle (in the Bluesky app: Settings → Account → Handle). The invite check is meant to prevent this.
+- **Backstop:** if a new `name.foto-log.com` account signs in while `name` is another member's Fotolog name, or held for a member who left, foto-log doesn't sign it in. It ends its session and shows /signup/taken, which asks the person to change their handle (in the Bluesky app: Settings → Account → Handle). The sign-up name check is meant to prevent this.
 
 The PDS doesn't email new accounts on its own. The confirmation email goes out when the app asks for it (in Bluesky: Settings → Account → Verify email).
 
