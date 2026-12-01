@@ -255,3 +255,49 @@ export const viewToken = pgTable(
   },
   (t) => [index("view_token_expires_at_idx").on(t.expiresAt)],
 );
+
+/**
+ * Sign-up on foto-log's own PDS (pds.foto-log.com): one row, id 1, with
+ * the admin's switches. A missing row means the defaults: on, 20 a day.
+ */
+export const signupSettings = pgTable("signup_settings", {
+  id: integer("id").primaryKey(),
+  /** Whether people can sign up at all. */
+  enabled: boolean("enabled").notNull().default(true),
+  /** Whether the daily cap applies. */
+  limited: boolean("limited").notNull().default(true),
+  /** Sign-ups allowed per day (America/New_York) while limited. */
+  dailyCap: integer("daily_cap").notNull().default(20),
+  /** Extra sign-ups allowed on `extraDay` ("YYYY-MM-DD", New York time) only. */
+  extraDay: text("extra_day"),
+  extra: integer("extra").notNull().default(0),
+  /** The admin who last changed these, and when. */
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Every account created through foto-log.com/signup, for the daily count. */
+export const pdsSignup = pgTable(
+  "pds_signup",
+  {
+    did: text("did").primaryKey(),
+    handle: text("handle").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("pds_signup_created_at_idx").on(t.createdAt)],
+);
+
+/**
+ * Sign-up attempts by client, for the per-IP rate limit. `client` is a
+ * keyed hash of the IP address, not the address itself. Rows older than a
+ * day are deleted as new ones arrive.
+ */
+export const signupAttempt = pgTable(
+  "signup_attempt",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    client: text("client").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("signup_attempt_client_at_idx").on(t.client, t.at)],
+);

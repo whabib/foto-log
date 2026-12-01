@@ -6,6 +6,8 @@ import { pageParam } from "@/lib/page-param";
 import { ADMIN_PAGE_SIZE, adminMembers, isAdmin } from "@/lib/admin-server";
 import { memberPath } from "@/lib/photos/urls";
 import MemberActions from "./MemberActions";
+import SignupControls from "./SignupControls";
+import { canCreateAccounts, signupStatus } from "@/lib/signup-server";
 
 export const metadata: Metadata = { title: "Admin · foto-log" };
 
@@ -21,7 +23,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
   const { page: pageValue } = await searchParams;
   const page = pageParam(pageValue);
-  const { rows, total } = await adminMembers(page);
+  const [{ rows, total }, signup] = await Promise.all([adminMembers(page), signupStatus()]);
   const pages = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE));
 
   return (
@@ -30,6 +32,30 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
       <p>
         <Link href="/admin/reports">Reports</Link>: photo views by photo and by member.
       </p>
+      <h2>Sign-up</h2>
+      <p>
+        New accounts on pds.foto-log.com, made at <Link href="/signup">foto-log.com/signup</Link>.{" "}
+        {!signup.settings.enabled
+          ? "Sign-up is off."
+          : signup.cap === null
+            ? `${signup.count} today (New York time), no daily limit.`
+            : `${signup.count} of ${signup.cap} today (New York time)${signup.gate.open ? "" : ": full until midnight"}.`}
+      </p>
+      {!canCreateAccounts() && (
+        <p className="error">
+          This server doesn&rsquo;t have the PDS admin password (PDS_ADMIN_PASSWORD), so sign-up can&rsquo;t create
+          accounts.
+        </p>
+      )}
+      <SignupControls enabled={signup.settings.enabled} limited={signup.settings.limited} />
+      <p className="muted">
+        Applies only to new foto-log.com accounts. People signing in with Bluesky or another PDS are never capped.
+      </p>
+      {signup.updatedAt && (
+        <p className="muted">
+          Last changed {dateTimeFormat.format(signup.updatedAt)} UTC{signup.updatedBy ? ` by ${signup.updatedBy}` : ""}.
+        </p>
+      )}
       <h2>Members</h2>
       <p className="muted">
         {total} {total === 1 ? "member" : "members"}, newest first. Dates and times are in UTC.

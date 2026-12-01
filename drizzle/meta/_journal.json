@@ -127,6 +127,13 @@
       "when": 1795399203066,
       "tag": "0017_photo_view",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796095904315,
+      "tag": "0018_pds_signup",
+      "breakpoints": true
     }
   ]
 }
