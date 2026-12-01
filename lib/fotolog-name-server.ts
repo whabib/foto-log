@@ -61,8 +61,8 @@ export async function checkName(input: string, did?: string): Promise<SetNameRes
     let holder: string | null;
     try {
       // Loaded here: pds-handles-server imports this module.
-      const { pdsAccountForLabel } = await import("@/lib/pds-handles-server");
-      holder = await pdsAccountForLabel(label);
+      const { holderOfPdsHandle } = await import("@/lib/pds-handles-server");
+      holder = await holderOfPdsHandle(label);
     } catch (err) {
       log.warn("Couldn't check a name against pds.foto-log.com handles", { name, err });
       return { ok: false, message: "We couldn't check that name just now. Please try again." };

@@ -115,7 +115,8 @@ Copied from `pds.env` into Secret Manager without passing through a terminal or 
    - is a valid handle label (see [Handles and Fotolog names](#handles-and-fotolog-names));
    - isn't reserved;
    - isn't already a handle on the PDS;
-   - isn't another member's Fotolog name, or one held for a member who left.
+   - isn't another member's Fotolog name, or one held for a member who left;
+   - passes the PDS's own handle rules: its long reserved list (e.g. `ftp`), its slur filter and its length limits. There's no public endpoint for those, so the check calls `com.atproto.server.createAccount` with a deliberately invalid invite code. The PDS checks the handle before the code and the code before creating anything, so the answer is either a handle error (`HandleNotAvailable`, `InvalidHandle`) or `InvalidInviteCode` (handle fine). It only does this after `describeServer` confirms invites are required, so it can never create an account.
 2. If it's OK, the page shows the command that mints a single-use code from the Mac (through IAP, so the web app never holds the PDS admin password):
 
    ```sh
@@ -149,7 +150,9 @@ Handles on this PDS (`name.foto-log.com`) and Fotolog names (foto-log.com/@name)
 - **Comparison:** labels are compared exactly, so a name with an underscore, or longer than 18 characters, can't clash with a handle.
 - **Reserved words:** one list (`RESERVED` in `lib/fotolog-name.ts`) covers both. It holds foto-log's page names plus the host names under foto-log.com (`pds`, `mail`, `smtp`, `status`, `cdn`, `static`, `www`, `api`, `admin`, `abuse`, `noreply`/`no-reply`, `acme`). Reserved words also match with hyphens or underscores removed.
 - **Automatic name:** at sign-in, a `name.foto-log.com` account without a Fotolog name gets `name` automatically, so its page is /@name and Settings shows the name as set. A label with a hyphen isn't a valid Fotolog name, so those accounts go by their handle.
-- **Settings:** Settings refuses a Fotolog name whose `name.foto-log.com` already belongs to another account. It asks the PDS with `com.atproto.identity.resolveHandle`, and if the PDS can't be reached, it refuses rather than guess.
+- **Settings:** Settings refuses a Fotolog name whose `name.foto-log.com` already belongs to another account. It checks two sources: the PDS, through `com.atproto.identity.resolveHandle`, and foto-log's own record of members' handles. The PDS doesn't resolve deactivated accounts, so foto-log's record covers those, as long as they've signed in to foto-log once. If the PDS can't be reached, Settings refuses rather than guess. Gap: an account that deactivates before ever using foto-log could lose its name to someone else; the backstop then asks it to pick another handle.
+- **Verified handle required:** an account on pds.foto-log.com (the session's audience) must have a verified handle at sign-in. Otherwise the sign-in fails, so the next check can't be skipped.
+- **Handle changes:** when Jetstream reports that a member changed their handle to a clashing `name.foto-log.com`, all their sessions end. The sign-in check then keeps them out.
 - **Backstop:** if a new `name.foto-log.com` account signs in while `name` is another member's Fotolog name, or held for a member who left, foto-log doesn't sign it in. It ends its session and shows /signup/taken, which asks the person to change their handle (in the Bluesky app: Settings → Account → Handle). The invite check is meant to prevent this.
 
 The PDS doesn't email new accounts on its own. The confirmation email goes out when the app asks for it (in Bluesky: Settings → Account → Verify email).

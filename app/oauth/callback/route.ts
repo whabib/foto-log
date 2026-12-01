@@ -7,7 +7,7 @@ import { welcomeNewMember } from "@/lib/friends-server";
 import { reopenAccount } from "@/lib/account-delete-server";
 import { backfillOnSignIn, rememberHandle } from "@/lib/photo-index-server";
 import { memberPath } from "@/lib/photos/urls";
-import { claimPdsHandleName, pdsHandleClash } from "@/lib/pds-handles-server";
+import { claimPdsHandleName, isOnFotoLogPds, pdsHandleClash } from "@/lib/pds-handles-server";
 import {
   callbackErrorDetails,
   getOAuthClient,
@@ -35,6 +35,13 @@ export async function GET(request: NextRequest) {
       return redirectTo("/login?error=banned");
     }
     const handle = await lookupHandle(session);
+    // Accounts on pds.foto-log.com need a verified handle, so the namespace
+    // check below can't be skipped by a failed lookup.
+    if (!handle && (await isOnFotoLogPds(session))) {
+      log.warn("No verified handle for a pds.foto-log.com account at sign-in", { did: session.did });
+      await endAllSessions(session.did);
+      return redirectTo("/login?error=failed");
+    }
     // A name.foto-log.com account whose name is another member's Fotolog name
     // can't sign in until it changes its handle.
     const clash = await pdsHandleClash(session.did, handle);

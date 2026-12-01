@@ -2,7 +2,7 @@ import "server-only";
 import { isNameHeld } from "@/lib/account-delete-server";
 import { didForName } from "@/lib/fotolog-name-server";
 import { handleLabelProblem, nameForHandleLabel, normalizeName, PDS_HANDLE_SUFFIX } from "@/lib/fotolog-name";
-import { pdsAccountForLabel } from "@/lib/pds-handles-server";
+import { holderOfPdsHandle, pdsHandleRuleProblem } from "@/lib/pds-handles-server";
 
 /** Mints one single-use invite code on the PDS, from an admin's Mac (see docs/pds.md). */
 export const CREATE_INVITE_COMMAND =
@@ -28,11 +28,14 @@ export async function checkInviteHandle(input: string): Promise<InviteCheck> {
     return { ok: false, message: `${name} is already a member's Fotolog name.` };
   }
   let holder: string | null;
+  let pdsProblem: string | null;
   try {
-    holder = await pdsAccountForLabel(label);
+    holder = await holderOfPdsHandle(label);
+    pdsProblem = holder ? null : await pdsHandleRuleProblem(label);
   } catch {
     return { ok: false, message: "Couldn't reach pds.foto-log.com to check. Try again." };
   }
   if (holder) return { ok: false, message: `${label}${PDS_HANDLE_SUFFIX} already exists.` };
+  if (pdsProblem) return { ok: false, message: pdsProblem };
   return { ok: true, handle: `${label}${PDS_HANDLE_SUFFIX}`, name, command: CREATE_INVITE_COMMAND };
 }

@@ -18,6 +18,17 @@ export function fetchFromPds(url: URL): Promise<Response> {
   return safeFetch(url, { redirect: "error", cache: "no-store" });
 }
 
+/** Like fetchFromPds, POSTing `body` as JSON. */
+export function postToPds(url: URL, body: unknown): Promise<Response> {
+  return safeFetch(url, {
+    method: "POST",
+    redirect: "error",
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 // Same protections, with room for image blobs (see MAX_BLOB_BYTES) and a
 // little more time to download them.
 const safeBlobFetch = safeFetchWrap({

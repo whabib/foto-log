@@ -131,6 +131,17 @@ async function refreshHandle(did: string): Promise<void> {
   const actor = await resolveActor(did);
   if (actor) {
     await rememberHandle(did, actor.handle);
+    // A member who changes to name.foto-log.com, where `name` is someone
+    // else's Fotolog name, is signed out; the sign-in check keeps them out.
+    const [{ pdsHandleClash }, { endAllSessions }] = await Promise.all([
+      import("@/lib/pds-handles-server"),
+      import("@/lib/auth"),
+    ]);
+    const clash = await pdsHandleClash(did, actor.handle);
+    if (clash) {
+      log.warn("Signed out a member whose new handle clashes with a Fotolog name", { did, name: clash });
+      await endAllSessions(did);
+    }
   } else {
     // Keep the old handle, and queue a backfill, which resolves it again.
     const db = await getDb();

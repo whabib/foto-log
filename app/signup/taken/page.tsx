@@ -26,7 +26,7 @@ export default async function HandleTakenPage({ searchParams }: PageProps<"/sign
       </p>
       <p>
         Change your handle to another <em>name</em>.foto-log.com: in the Bluesky app, go to Settings → Account →
-        Handle. Then <Link href="/login">sign in again</Link>.
+        Handle. Then <Link href="/login?add=1">sign in again</Link>.
       </p>
     </main>
   );
