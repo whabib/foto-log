@@ -48,6 +48,9 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
         </p>
       )}
       <SignupControls enabled={signup.settings.enabled} limited={signup.settings.limited} />
+      <p className="muted">
+        Applies only to new foto-log.com accounts. People signing in with Bluesky or another PDS are never capped.
+      </p>
       {signup.updatedAt && (
         <p className="muted">
           Last changed {dateTimeFormat.format(signup.updatedAt)} UTC{signup.updatedBy ? ` by ${signup.updatedBy}` : ""}.
