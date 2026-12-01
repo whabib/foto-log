@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser, hasRoomForAccount } from "@/lib/auth";
 import { signIn } from "./actions";
@@ -52,10 +53,15 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         />
         <p className="hint">
           Leave this blank if your account is on Bluesky. Enter your handle if it&apos;s hosted
-          somewhere else.
+          somewhere else, including foto-log accounts (yourname.foto-log.com).
         </p>
-        <button type="submit">Sign in with Bluesky</button>
+        <button type="submit">Sign in</button>
       </form>
+      {!adding && (
+        <p className="hint">
+          New here? <Link href="/signup">Create a foto-log account</Link>.
+        </p>
+      )}
     </main>
   );
 }

@@ -5,6 +5,7 @@ import { AdminError, isAdmin, setAdmin } from "@/lib/admin-server";
 import { getCurrentUser } from "@/lib/auth";
 import { BanError, banMember, unbanMember } from "@/lib/bans-server";
 import { log } from "@/lib/log";
+import { checkInviteHandle, type InviteCheck } from "@/lib/pds-invite-server";
 
 export type MemberChange = "ban" | "unban" | "make-admin" | "remove-admin";
 export type ChangeResult = { ok: true } | { ok: false; message: string };
@@ -26,4 +27,11 @@ export async function changeMember(did: string, change: MemberChange, reason = "
   }
   revalidatePath("/admin");
   return { ok: true };
+}
+
+/** Admins only: whether `handle`.foto-log.com is free to invite someone to. */
+export async function checkInvite(_prev: InviteCheck | null, form: FormData): Promise<InviteCheck> {
+  const user = await getCurrentUser();
+  if (!user || !(await isAdmin(user.did))) return { ok: false, message: "Only admins can do that." };
+  return checkInviteHandle(String(form.get("handle") ?? "").slice(0, 100));
 }

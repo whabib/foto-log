@@ -109,7 +109,24 @@ Copied from `pds.env` into Secret Manager without passing through a terminal or 
 
 ## Accounts and invites
 
-Invite codes, from the Mac (the admin password stays out of the terminal):
+### Inviting someone
+
+1. On foto-log.com, an admin opens **Admin → Invite someone** (`/admin/invite`) and enters the handle the person wants. The page checks that the name:
+   - is a valid handle label (see [Handles and Fotolog names](#handles-and-fotolog-names));
+   - isn't reserved;
+   - isn't already a handle on the PDS;
+   - isn't another member's Fotolog name, or one held for a member who left.
+2. If it's OK, the page shows the command that mints a single-use code from the Mac (through IAP, so the web app never holds the PDS admin password):
+
+   ```sh
+   gcloud compute ssh foto-log-pds --project=foto-log-app --zone=us-central1-a --tunnel-through-iap --command='sudo pdsadmin create-invite-code'
+   ```
+
+3. Send them the code. They go to foto-log.com/signup, press "Create your foto-log account", and the PDS's own form asks for the code, an email, a password and the handle.
+
+The PDS doesn't reserve a handle for a code, so check again if they take a while.
+
+Other ways to mint a code, from the Mac (the admin password stays out of the terminal):
 
 ```sh
 curl -s -u "admin:$(gcloud secrets versions access latest --secret=pds-admin-password --project=foto-log-app)" \
@@ -121,7 +138,19 @@ or on the VM: `sudo pdsadmin create-invite-code`. `sudo pdsadmin help` lists the
 
 Test account: `pdstest.foto-log.com`, `did:plc:uhhurxxaphl5ryfiqkihjuza`, email `abuse@foto-log.com`, password in `pds-test-account-password`.
 
-People sign up in the Bluesky app (Create account → hosting provider → custom → `pds.foto-log.com`) with an invite code. foto-log.com itself has no sign-up button yet.
+People sign up at foto-log.com/signup. The page starts OAuth with `prompt=create` against `https://pds.foto-log.com`, so the PDS shows its create-account form first. When they finish, they come back signed in to foto-log. They can also sign up in the Bluesky app (Create account → hosting provider → custom → `pds.foto-log.com`) and then sign in to foto-log with their handle.
+
+### Handles and Fotolog names
+
+Handles on this PDS (`name.foto-log.com`) and Fotolog names (foto-log.com/@name) share one namespace:
+
+- **Handle labels:** letters, digits and hyphens (not at either end), 3 to 18 characters (the PDS's own limits).
+- **Fotolog names:** letters, digits and underscores, 3 to 32 characters.
+- **Comparison:** labels are compared exactly, so a name with an underscore, or longer than 18 characters, can't clash with a handle.
+- **Reserved words:** one list (`RESERVED` in `lib/fotolog-name.ts`) covers both. It holds foto-log's page names plus the host names under foto-log.com (`pds`, `mail`, `smtp`, `status`, `cdn`, `static`, `www`, `api`, `admin`, `abuse`, `noreply`/`no-reply`, `acme`). Reserved words also match with hyphens or underscores removed.
+- **Automatic name:** at sign-in, a `name.foto-log.com` account without a Fotolog name gets `name` automatically, so its page is /@name and Settings shows the name as set. A label with a hyphen isn't a valid Fotolog name, so those accounts go by their handle.
+- **Settings:** Settings refuses a Fotolog name whose `name.foto-log.com` already belongs to another account. It asks the PDS with `com.atproto.identity.resolveHandle`, and if the PDS can't be reached, it refuses rather than guess.
+- **Backstop:** if a new `name.foto-log.com` account signs in while `name` is another member's Fotolog name, or held for a member who left, foto-log doesn't sign it in. It ends its session and shows /signup/taken, which asks the person to change their handle (in the Bluesky app: Settings → Account → Handle). The invite check is meant to prevent this.
 
 The PDS doesn't email new accounts on its own. The confirmation email goes out when the app asks for it (in Bluesky: Settings → Account → Verify email).
 
@@ -258,6 +287,5 @@ Caddy will get new certificates.
 
 ## Still to do
 
-1. **Sign-up from foto-log.com.** Add a "Create a Foto-log account" option to foto-log.com's sign-in. It would use OAuth `prompt=create`, which the PDS supports.
-2. **Terms and privacy.** Write the pages and set `PDS_TERMS_OF_SERVICE_URL` and `PDS_PRIVACY_POLICY_URL`.
-3. **IPv6.** The default subnet isn't dual-stack.
+1. **Terms and privacy.** Write the pages and set `PDS_TERMS_OF_SERVICE_URL` and `PDS_PRIVACY_POLICY_URL`.
+2. **IPv6.** The default subnet isn't dual-stack.

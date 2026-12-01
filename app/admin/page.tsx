@@ -30,6 +30,9 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
       <p>
         <Link href="/admin/reports">Reports</Link>: photo views by photo and by member.
       </p>
+      <p>
+        <Link href="/admin/invite">Invite someone</Link> to sign up on pds.foto-log.com.
+      </p>
       <h2>Members</h2>
       <p className="muted">
         {total} {total === 1 ? "member" : "members"}, newest first. Dates and times are in UTC.

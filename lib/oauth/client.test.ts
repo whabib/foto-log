@@ -72,3 +72,11 @@ describe("retryAfterCallbackError", () => {
     expect(retryAfterCallbackError("invalid_scope", null)).toBeNull();
   });
 });
+
+describe("sign-up state", () => {
+  it("keeps the create flag through the OAuth round trip and retries", () => {
+    const state = parseSignInState('{"input":"https://pds.foto-log.com","tier":0,"create":true}');
+    expect(state).toEqual({ input: "https://pds.foto-log.com", tier: 0, create: true });
+    expect(retryAfterCallbackError("invalid_scope", state)).toEqual({ input: "https://pds.foto-log.com", tier: 1, create: true });
+  });
+});

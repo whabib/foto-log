@@ -7,6 +7,7 @@ import { welcomeNewMember } from "@/lib/friends-server";
 import { reopenAccount } from "@/lib/account-delete-server";
 import { backfillOnSignIn, rememberHandle } from "@/lib/photo-index-server";
 import { memberPath } from "@/lib/photos/urls";
+import { claimPdsHandleName, pdsHandleClash } from "@/lib/pds-handles-server";
 import {
   callbackErrorDetails,
   getOAuthClient,
@@ -34,12 +35,21 @@ export async function GET(request: NextRequest) {
       return redirectTo("/login?error=banned");
     }
     const handle = await lookupHandle(session);
+    // A name.foto-log.com account whose name is another member's Fotolog name
+    // can't sign in until it changes its handle.
+    const clash = await pdsHandleClash(session.did, handle);
+    if (clash) {
+      await endAllSessions(session.did);
+      return redirectTo(`/signup/taken?name=${encodeURIComponent(clash)}`);
+    }
     const signedIn = await signInOnBrowser(session.did, handle);
     if (!signedIn.ok) return redirectTo(signedIn.reason === "full" ? "/accounts?error=full" : "/login?error=failed");
     const isNew = await welcomeNewMember({ did: session.did, handle });
     // Back after deleting their foto-log: their pages show again, and their name if it's still held.
     // Until this runs they count as signed out, so a failure fails the sign-in, to be tried again.
     await reopenAccount(session.did);
+    // name.foto-log.com accounts go by the Fotolog name `name`.
+    await claimPdsHandleName(session.did, handle).catch((err) => log.warn("Couldn't claim a handle's name", { err }));
     await rememberHandle(session.did, handle).catch((err) => log.warn("Couldn't record handle", { err }));
     await backfillOnSignIn(session.did);
     // New members get a word about customizing first.
@@ -54,7 +64,9 @@ export async function GET(request: NextRequest) {
       const state = parseSignInState(details.state);
       const retry = retryAfterCallbackError(error, state);
       if (retry) {
-        const url = await startSignIn(retry.input, retry.tier, { selectAccount: retry.selectAccount }).catch(() => null);
+        const url = await startSignIn(retry.input, retry.tier, { selectAccount: retry.selectAccount, create: retry.create }).catch(
+          () => null,
+        );
         if (url) return NextResponse.redirect(url, 303);
       }
       if (error === "access_denied") return redirectTo("/login?error=denied");

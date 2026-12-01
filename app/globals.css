@@ -96,6 +96,12 @@ a {
   min-width: 0;
 }
 
+/* "Sign in or Sign up!" reads as one phrase. */
+.site-header .account-links {
+  gap: 0.3em;
+  white-space: nowrap;
+}
+
 /* A little extra room between the upload link and "Signed in as". */
 .site-header .upload-prompt {
   margin-right: 12px;

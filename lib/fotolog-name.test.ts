@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { looksLikeName, nameProblem, normalizeName } from "./fotolog-name";
+import { looksLikeName, nameProblem, normalizeName, handleLabelForName, handleLabelProblem, nameForHandleLabel, pdsHandleLabel } from "./fotolog-name";
 
 describe("normalizeName", () => {
   it("trims, drops a leading @ and lowercases", () => {
@@ -39,5 +39,48 @@ describe("looksLikeName", () => {
     expect(looksLikeName("alice.bsky.social")).toBe(false);
     expect(looksLikeName("did:plc:abc")).toBe(false);
     expect(looksLikeName("alice")).toBe(true);
+  });
+});
+
+describe("pds.foto-log.com handles and Fotolog names", () => {
+  it("reads the label of a name.foto-log.com handle", () => {
+    expect(pdsHandleLabel("warren.foto-log.com")).toBe("warren");
+    expect(pdsHandleLabel("Warren.Foto-Log.com")).toBe("warren");
+    expect(pdsHandleLabel("a.b.foto-log.com")).toBeNull();
+    expect(pdsHandleLabel("warren.bsky.social")).toBeNull();
+    expect(pdsHandleLabel("foto-log.com")).toBeNull();
+    expect(pdsHandleLabel(null)).toBeNull();
+  });
+
+  it("checks handle labels: letters, digits and hyphens, 3 to 18", () => {
+    expect(handleLabelProblem("warren")).toBeNull();
+    expect(handleLabelProblem("mary-jane")).toBeNull();
+    expect(handleLabelProblem("ab")).not.toBeNull();
+    expect(handleLabelProblem("a".repeat(19))).not.toBeNull();
+    expect(handleLabelProblem("-warren")).not.toBeNull();
+    expect(handleLabelProblem("warren-")).not.toBeNull();
+    expect(handleLabelProblem("war_ren")).not.toBeNull();
+  });
+
+  it("reserves foto-log's own words and the PDS's host names, with or without hyphens", () => {
+    for (const word of ["pds", "mail", "smtp", "status", "cdn", "static", "www", "api", "admin", "abuse", "acme"]) {
+      expect(handleLabelProblem(word)).toBe("That name is reserved.");
+      expect(nameProblem(word)).toBe("That name is reserved.");
+    }
+    expect(handleLabelProblem("no-reply")).toBe("That name is reserved.");
+    expect(nameProblem("no_reply")).toBe("That name is reserved.");
+    expect(handleLabelProblem("sign-up")).toBe("That name is reserved.");
+  });
+
+  it("gives a handle label its Fotolog name only when it's a valid name", () => {
+    expect(nameForHandleLabel("warren")).toBe("warren");
+    expect(nameForHandleLabel("mary-jane")).toBeNull();
+  });
+
+  it("compares names with handle labels exactly", () => {
+    expect(handleLabelForName("warren")).toBe("warren");
+    // Underscores and names over 18 characters can't be handle labels.
+    expect(handleLabelForName("mary_jane")).toBeNull();
+    expect(handleLabelForName("a".repeat(19))).toBeNull();
   });
 });

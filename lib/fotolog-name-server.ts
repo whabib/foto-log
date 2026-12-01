@@ -4,7 +4,8 @@ import { cache } from "react";
 import { getDb } from "@/lib/db";
 import { member } from "@/lib/db/schema";
 import { isNameHeld } from "@/lib/account-delete-server";
-import { nameProblem, normalizeName } from "@/lib/fotolog-name";
+import { handleLabelForName, nameProblem, normalizeName } from "@/lib/fotolog-name";
+import { log } from "@/lib/log";
 
 /** A member's Fotolog name and whether it's their primary name. */
 export const memberName = cache(async (did: string): Promise<{ name: string | null; primary: boolean }> => {
@@ -53,6 +54,21 @@ export async function checkName(input: string, did?: string): Promise<SetNameRes
   const problem = nameProblem(name);
   if (problem) return { ok: false, message: problem };
   if ((await didForName(name)) || (await isNameHeld(name, did))) return { ok: false, message: "That name is taken." };
+  // Names and pds.foto-log.com handles share one namespace: `name` is taken
+  // if someone else has the handle name.foto-log.com.
+  const label = handleLabelForName(name);
+  if (label) {
+    let holder: string | null;
+    try {
+      // Loaded here: pds-handles-server imports this module.
+      const { pdsAccountForLabel } = await import("@/lib/pds-handles-server");
+      holder = await pdsAccountForLabel(label);
+    } catch (err) {
+      log.warn("Couldn't check a name against pds.foto-log.com handles", { name, err });
+      return { ok: false, message: "We couldn't check that name just now. Please try again." };
+    }
+    if (holder && holder !== did) return { ok: false, message: "That name is taken." };
+  }
   return { ok: true, name };
 }
 
