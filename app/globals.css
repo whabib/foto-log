@@ -1426,8 +1426,10 @@ body:has(.member-theme) .account-menu li button:hover {
   }
 }
 
-/* Wide enough for the Settings menu (with Group Management) on one line. */
+/* Wide enough for the Settings menu (with Group Management) on one line.
+   Form controls follow light/dark, so radios and selects aren't white blobs in dark mode. */
 .settings-page {
+  color-scheme: light dark;
   max-width: 880px;
   margin: 32px auto;
   padding: 0 16px;
@@ -1487,6 +1489,13 @@ body:has(.member-theme) .account-menu li button:hover {
 .settings-form legend,
 .settings-form .label {
   font-weight: 600;
+}
+
+/* A legend sits outside the fieldset's flex layout: no browser padding
+   (it indented it), and its own space below. */
+.settings-form legend {
+  padding: 0;
+  margin-bottom: 6px;
 }
 
 .settings-form fieldset label {
@@ -1905,6 +1914,21 @@ body:has(.member-theme) .account-menu li button:hover {
   margin-top: 0;
 }
 
+.settings-form input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+/* The page is wide for its menu; fields stay a comfortable width. */
+.settings-form input[type="text"],
+.settings-form select,
+.settings-form .name-row {
+  max-width: 400px;
+}
+
+.settings-form .name-row input[type="text"] {
+  max-width: none;
+}
+
 #fotologName-status:empty {
   display: none;
 }
@@ -2139,8 +2163,16 @@ body:has(.member-theme) .account-menu li button:hover {
   margin: 0.15rem 0;
 }
 
+/* Group sits apart from the Profile form above it. */
 .group-settings {
-  margin-top: 24px;
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+.group-settings h3 {
+  margin: 0 0 4px;
+  font-size: 1.125rem;
 }
 
 /* Settings' Delete Account page. */

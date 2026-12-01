@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { NAME_MAX, NAME_MIN, nameProblem, normalizeName } from "@/lib/fotolog-name";
+import { NAME_MAX, NAME_MIN, nameProblem, normalizeName, PDS_HANDLE_SUFFIX } from "@/lib/fotolog-name";
 import { checkFotologName, claimFotologName } from "./actions";
 
 type Props = {
@@ -25,6 +25,21 @@ type Check = { name: string; message: string; ok: boolean } | null;
  * the choice of showing it or the handle, saved with the form.
  */
 export default function FotologNameField({ name, handle, handleKind, primary, onPrimaryChange, disabled }: Props) {
+  // A name.foto-log.com account's Fotolog name is its handle's name: there's
+  // nothing to choose between, so just say so.
+  if (name && handle === `${name}${PDS_HANDLE_SUFFIX}`) {
+    return (
+      <fieldset className="field">
+        <legend>Fotolog name</legend>
+        <p className="fotolog-name">{name}</p>
+        <input type="hidden" name="primaryName" value="fotolog" />
+        <p className="hint">
+          It matches your {handleKind}, <strong>@{handle}</strong>, and can&rsquo;t be changed. Your page is
+          foto-log.com/@{name}.
+        </p>
+      </fieldset>
+    );
+  }
   if (name) {
     return (
       <fieldset className="field">

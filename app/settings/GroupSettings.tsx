@@ -38,7 +38,7 @@ export function GroupToggle({ isGroup }: { isGroup: boolean }) {
   if (!isGroup) {
     return (
       <div className="field group-settings" id="group">
-        <span className="label">Group</span>
+        <h3>Group</h3>
         <p className="hint">
           Make this account a group: other members can ask to join it and post their photos to its fotolog, one
           a day each. You approve who joins (you can let anyone join later). Their photos are shared on Bluesky
@@ -64,7 +64,7 @@ export function GroupToggle({ isGroup }: { isGroup: boolean }) {
 
   return (
     <div className="field group-settings" id="group">
-      <span className="label">Group</span>
+      <h3>Group</h3>
       <p className="hint">
         This account is a group. Members can post a photo to it once a day, so foto-log stays signed in to it
         even after you sign out. To end that, choose Stop being a group, then sign out.
