@@ -72,6 +72,9 @@ export default function AccountMenu({
           <Link href="/members">Member Directory</Link>
         </li>
         <li>
+          <Link href="/groups">Group Directory</Link>
+        </li>
+        <li>
           <Link href="/settings">Settings</Link>
         </li>
         {isGroup && (
