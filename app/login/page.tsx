@@ -7,7 +7,7 @@ import { signIn } from "./actions";
 export const metadata: Metadata = { title: "Sign in · foto-log" };
 
 const ERRORS: Record<string, string> = {
-  invalid_handle: "That doesn't look like a handle. Try something like yourname.bsky.social.",
+  invalid_handle: "We couldn't find that account. Enter a handle like yourname.bsky.social, or your Fotolog name.",
   resolve_failed: "We couldn't find that account. Check the handle and try again.",
   denied: "Sign-in was cancelled.",
   banned: "This account can't sign in to foto-log.",
@@ -41,7 +41,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </p>
       )}
       <form action={signIn} className="login-form">
-        <label htmlFor="handle">Your handle</label>
+        <label htmlFor="handle">Your handle or Fotolog name</label>
         <input
           id="handle"
           name="handle"
@@ -53,8 +53,8 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           spellCheck={false}
         />
         <p className="hint">
-          Leave this blank if your account is on Bluesky. Enter your handle if it&apos;s hosted
-          somewhere else, including foto-log accounts (yourname.foto-log.com).
+          Leave this blank if your account is on Bluesky. Enter your handle or Fotolog name if it&apos;s
+          hosted somewhere else, including foto-log accounts (yourname.foto-log.com).
         </p>
         <button type="submit">Sign in</button>
       </form>

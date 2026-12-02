@@ -1,21 +1,24 @@
 "use server";
 
-import { isValidDid, isValidHandle } from "@atproto/syntax";
 import { redirect } from "next/navigation";
 import { getCurrentUser, hasRoomForAccount, signOutOfBrowser } from "@/lib/auth";
 import { startSignIn } from "@/lib/oauth/client";
 import { log } from "@/lib/log";
+import { signInTarget } from "@/lib/sign-in-server";
 
 /** Bluesky's sign-in server, used when no handle is given. */
 const BLUESKY_ENTRYWAY = "https://bsky.social";
 
 export async function signIn(formData: FormData) {
-  const trimmed = String(formData.get("handle") ?? "").trim().replace(/^@/, "");
-  // Handles are case-insensitive; DIDs (e.g. did:web paths) can be case-sensitive.
-  const raw = isValidDid(trimmed) ? trimmed : trimmed.toLowerCase();
-  if (raw && !isValidHandle(raw) && !isValidDid(raw)) {
-    redirect("/login?error=invalid_handle");
+  // A handle, a DID, or a member's Fotolog name (signed in as that member's DID).
+  let raw: string | null;
+  try {
+    raw = await signInTarget(String(formData.get("handle") ?? ""));
+  } catch (err) {
+    log.warn("Couldn't look up a Fotolog name to sign in with", { err });
+    redirect("/login?error=failed");
   }
+  if (raw === null) redirect("/login?error=invalid_handle");
   // Signing in while signed in adds another account to this browser.
   const adding = (await getCurrentUser()) !== null;
   if (adding && !(await hasRoomForAccount())) redirect("/accounts?error=full");
