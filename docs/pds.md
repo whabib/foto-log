@@ -106,7 +106,7 @@ Copied from `pds.env` into Secret Manager without passing through a terminal or 
 | `resend_api_key` | Resend API key, used in `PDS_EMAIL_SMTP_URL` |
 | `pds-backup-passphrase` | GPG passphrase for the nightly backups (also at `/root/.pds-backup-passphrase` on the VM) |
 
-`pds.env` on the VM is the copy the PDS reads; if you rotate one there, add a new version here too.
+`pds.env` on the VM is the copy the PDS reads; if you rotate one there, add a new version here too. After rotating the admin password, also `sudo systemctl restart foto-log-invite`.
 
 ## Accounts and sign-up
 
@@ -145,7 +145,7 @@ Minting invite codes needs the PDS admin password, which is full admin of the PD
 - **Where:** it listens on `127.0.0.1:3001`. Caddy sends `https://pds.foto-log.com/_foto-log/invite` there ([`Caddyfile.snippet`](../infra/pds/invite-service/Caddyfile.snippet)); every other path still goes to the PDS.
 - **Requests:** `POST` with a JSON body `{"nonce": "<random>"}` and two headers: `x-foto-log-timestamp` (Unix seconds) and `x-foto-log-signature`, the hex HMAC-SHA256 of `<timestamp>.<body>` with the shared key `pds-invite-key`. It refuses a bad signature, a timestamp more than 5 minutes off, or a nonce it has seen (401). Then it calls `com.atproto.server.createInviteCode` with `useCount: 1` on `http://127.0.0.1:3000` and returns `{"code": "…"}`. Nothing else is reachable through it.
 - **Its own limit:** 30 codes an hour and 200 in any 24 hours (`INVITE_MAX_PER_HOUR`, `INVITE_MAX_PER_DAY` in the unit), a second line behind foto-log's daily cap. It answers 429 past that, and /signup says something went wrong. The count is in memory, so a restart resets it. If the admin page's "Remove the daily limit" is meant for a busy day, raise these too.
-- **Secrets on the VM:** the service reads `/pds/pds.env` (for `PDS_ADMIN_PASSWORD`, read on every request, so a rotation needs no restart) and `/etc/foto-log-invite/key` (root, mode 600). systemd hands both in as credentials; the service itself runs as a throwaway user (`DynamicUser`) that can't read the originals, can't write anywhere, and can only open connections to localhost.
+- **Secrets on the VM:** the service reads `PDS_ADMIN_PASSWORD` from `/pds/pds.env`, and its key from `/etc/foto-log-invite/key` (root, mode 600). systemd copies both in as credentials when the service starts, so after changing either, `sudo systemctl restart foto-log-invite`; the service itself runs as a throwaway user (`DynamicUser`) that can't read the originals, can't write anywhere, and can only open connections to localhost.
 - **Logs:** each code minted, and each refusal, goes to the journal (`sudo journalctl -u foto-log-invite -n 20`), and from there to Cloud Logging. The codes themselves aren't logged.
 - **Web app:** `lib/signup-server.ts` signs each request with `PDS_INVITE_KEY` (Secret Manager `pds-invite-key`). Without it, /signup says sign-up isn't available, and the admin page says so too.
 
@@ -195,7 +195,7 @@ Needs Warren's OK: it changes the PDS VM, its Caddyfile, and Cloud Run. Set up t
    (Skip the parts that say the secret or binding isn't there.)
 5. Sign up a test account at foto-log.com/signup, check the admin page shows no warning, and check the journal shows one code minted.
 
-To update the service: copy `server.mjs` again and `sudo systemctl restart foto-log-invite`. To rotate the key: add a new version of `pds-invite-key`, write it to `/etc/foto-log-invite/key` as in step 2 (read on every request), then deploy the web app so it picks up `:latest`. Sign-ups fail between the two steps.
+To update the service: copy `server.mjs` again and `sudo systemctl restart foto-log-invite`. To rotate the key: add a new version of `pds-invite-key`, write it to `/etc/foto-log-invite/key` as in step 2, `sudo systemctl restart foto-log-invite`, then deploy the web app so it picks up `:latest`. Sign-ups fail between the two steps.
 
 `pdsadmin update` doesn't touch the service, but it replaces `compose.yaml`; see [The Caddy image](#the-caddy-image). The Caddyfile isn't replaced.
 

@@ -9,7 +9,8 @@
 // using the admin password from pds.env, and returns { code }.
 //
 // No dependencies; runs on Ubuntu's nodejs (18+). systemd passes pds.env
-// and the key in as credentials (see foto-log-invite.service).
+// and the key in as credentials (see foto-log-invite.service), copied when
+// the service starts: restart it after changing either.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -109,6 +110,13 @@ export function inviteHandler(opts) {
         return send(res, 429, { error: "RateLimited" });
       }
 
+      // Reserve the slot before calling the PDS, so overlapping requests
+      // can't all pass the limit; given back if no code is minted.
+      minted.push(t);
+      const release = () => {
+        const i = minted.indexOf(t);
+        if (i >= 0) minted.splice(i, 1);
+      };
       let code;
       try {
         const r = await fetchFn(new URL("/xrpc/com.atproto.server.createInviteCode", pdsUrl), {
@@ -122,17 +130,18 @@ export function inviteHandler(opts) {
         });
         const data = await r.json().catch(() => ({}));
         if (!r.ok || typeof data.code !== "string") {
+          release();
           log("The PDS didn't mint a code", { severity: "ERROR", status: r.status, error: data.error ?? null });
           return send(res, 502, { error: "PdsError" });
         }
         code = data.code;
       } catch (err) {
+        release();
         log("Couldn't reach the PDS", { severity: "ERROR", error: String(err) });
         return send(res, 502, { error: "PdsError" });
       }
-      minted.push(t);
       // The code itself isn't logged.
-      log("Minted an invite code", { severity: "INFO", lastHour: lastHour + 1, lastDay: minted.length });
+      log("Minted an invite code", { severity: "INFO", lastHour: minted.filter((at) => t - at <= HOUR).length, lastDay: minted.length });
       send(res, 200, { code });
     });
   };

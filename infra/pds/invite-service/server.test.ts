@@ -79,9 +79,29 @@ describe("invite service", () => {
     expect((await signed()).status).toBe(200);
   });
 
+  it("holds to the limit when requests overlap", async () => {
+    server.close();
+    await start({ perHour: 1, perDay: 1 });
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    pds.mockImplementation(async () => {
+      await gate;
+      return new Response(JSON.stringify({ code: "pds-foto-log-com-abcde-fghij" }), { status: 200 });
+    });
+    const pending = [signed(), signed(), signed()];
+    await new Promise((r) => setTimeout(r, 50));
+    finish();
+    const statuses = (await Promise.all(pending)).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 429, 429]);
+    expect(pds).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a PDS failure without counting it", async () => {
+    server.close();
+    await start({ perHour: 1, perDay: 1 });
     pds.mockResolvedValueOnce(new Response(JSON.stringify({ error: "AuthRequired" }), { status: 401 }));
     expect((await signed()).status).toBe(502);
+    expect((await signed()).status).toBe(200);
   });
 });
 
