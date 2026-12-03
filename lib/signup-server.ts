@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { and, count, eq, gte, lt } from "drizzle-orm";
 import { isNameHeld } from "@/lib/account-delete-server";
 import { secret } from "@/lib/config";
@@ -129,22 +129,39 @@ export async function checkSignupHandle(input: string): Promise<HandleCheck> {
   return { ok: true, label, handle: `${label}${PDS_HANDLE_SUFFIX}`, name };
 }
 
-function adminAuth(): string | null {
-  const password = process.env.PDS_ADMIN_PASSWORD;
-  return password ? `Basic ${Buffer.from(`admin:${password}`).toString("base64")}` : null;
+/** The invite service on the PDS server, which mints single-use invite codes (docs/pds.md). */
+const INVITE_SERVICE_PATH = "/_foto-log/invite";
+
+function inviteKey(): string | null {
+  return process.env.PDS_INVITE_KEY?.trim() || null;
 }
 
-/** Whether this server can create accounts (it has the PDS admin password). */
+/** Whether this server can create accounts (it has the invite service's key). */
 export function canCreateAccounts(): boolean {
-  return adminAuth() !== null;
+  return inviteKey() !== null;
 }
 
 type PdsError = { error?: unknown; message?: unknown };
 
-async function pdsCall(path: string, body: unknown, auth?: string): Promise<{ ok: true; data: unknown } | { ok: false; status: number; error: PdsError }> {
-  const res = await postToPds(new URL(path, FOTO_LOG_PDS_URL), body, auth ? { authorization: auth } : {});
+async function pdsCall(path: string, body: unknown, headers: Record<string, string> = {}): Promise<{ ok: true; data: unknown } | { ok: false; status: number; error: PdsError }> {
+  const res = await postToPds(new URL(path, FOTO_LOG_PDS_URL), body, headers);
   const data = (await res.json().catch(() => ({}))) as unknown;
   return res.ok ? { ok: true, data } : { ok: false, status: res.status, error: (data ?? {}) as PdsError };
+}
+
+/**
+ * Asks the invite service for one single-use code. The request is signed
+ * with PDS_INVITE_KEY (HMAC-SHA256 over "<timestamp>.<body>") and carries a
+ * fresh nonce, so it can't be replayed.
+ */
+async function mintInviteCode(key: string): Promise<{ ok: true; code: string } | { ok: false; status: number; error: unknown }> {
+  const payload = { nonce: randomBytes(16).toString("hex") };
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac("sha256", key).update(`${timestamp}.${JSON.stringify(payload)}`).digest("hex");
+  const res = await pdsCall(INVITE_SERVICE_PATH, payload, { "x-foto-log-timestamp": timestamp, "x-foto-log-signature": signature });
+  const code = res.ok ? (res.data as { code?: unknown }).code : undefined;
+  if (typeof code === "string") return { ok: true, code };
+  return { ok: false, status: res.ok ? 200 : res.status, error: res.ok ? null : res.error.error };
 }
 
 export type CreateAccountResult =
@@ -156,13 +173,13 @@ export type CreateAccountResult =
  * Creates `label`.foto-log.com on the PDS, if sign-up is open and today's
  * cap isn't reached. One sign-up at a time (an advisory lock), so the cap
  * can't be overshot. The PDS still requires invites, so nobody can skip
- * the cap by signing up there directly: this mints a single-use code and
- * uses it at once. A failed createAccount doesn't count against the day,
- * and its code is just never used. Never logs the password.
+ * the cap by signing up there directly: this gets a single-use code from
+ * the invite service on the PDS server and uses it at once. A failed createAccount doesn't count against the day,
+ * and its code is just never used. Never logs the password or the code.
  */
 export async function createPdsAccount(input: { label: string; email: string; password: string }): Promise<CreateAccountResult> {
-  const auth = adminAuth();
-  if (!auth) return { ok: false, reason: "unavailable", message: "Sign-up isn't available right now. Please try again later." };
+  const key = inviteKey();
+  if (!key) return { ok: false, reason: "unavailable", message: "Sign-up isn't available right now. Please try again later." };
   return withLock("pds-signup", async () => {
     const status = await signupStatus();
     if (!status.gate.open) {
@@ -173,10 +190,9 @@ export async function createPdsAccount(input: { label: string; email: string; pa
     const handle = await checkSignupHandle(input.label);
     if (!handle.ok) return { ok: false, reason: "invalid", errors: { handle: handle.message } };
 
-    const invite = await pdsCall("/xrpc/com.atproto.server.createInviteCode", { useCount: 1 }, auth);
-    const code = invite.ok ? (invite.data as { code?: unknown }).code : undefined;
-    if (typeof code !== "string") {
-      log.error("Couldn't mint an invite code for sign-up", { status: invite.ok ? 200 : invite.status, error: invite.ok ? null : invite.error.error });
+    const invite = await mintInviteCode(key);
+    if (!invite.ok) {
+      log.error("Couldn't mint an invite code for sign-up", { status: invite.status, error: invite.error });
       return { ok: false, reason: "failed", message: "Something went wrong creating your account. Please try again." };
     }
 
@@ -184,7 +200,7 @@ export async function createPdsAccount(input: { label: string; email: string; pa
       handle: handle.handle,
       email: input.email,
       password: input.password,
-      inviteCode: code,
+      inviteCode: invite.code,
     });
     if (!created.ok) {
       const { error, message } = created.error;

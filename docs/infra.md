@@ -7,7 +7,7 @@ Everything is in GCP project `foto-log-app` (billing: Pointless Enterprises), re
 | Resource | Name |
 |---|---|
 | Cloud Run service | `foto-log-web` (min 0 / max 3 instances, 512 MiB, ingress: load balancer only) |
-| Runtime service account | `foto-log-web@foto-log-app.iam.gserviceaccount.com`: `roles/cloudsql.client` on the project, plus `roles/secretmanager.secretAccessor` on the four secrets below only |
+| Runtime service account | `foto-log-web@foto-log-app.iam.gserviceaccount.com`: `roles/cloudsql.client` on the project, plus `roles/secretmanager.secretAccessor` on the secrets below only |
 | Artifact Registry (Docker) | `us-central1-docker.pkg.dev/foto-log-app/foto-log`, image `web`. Deploy, preview and scan images (`scan-*` tags) all go here. Cleanup policies (set by hand, see below) delete versions older than a day except the 25 most recent, so a rollback target is always still there. |
 
 ### Artifact Registry cleanup
@@ -59,6 +59,7 @@ To get a SQL shell, use Cloud SQL Studio in the console. The instance has no pub
 | `store-encryption-key` | `STORE_ENCRYPTION_KEY` | 32 random bytes, base64 (encrypts OAuth state and sessions in Postgres) |
 | `db-password` | `DB_PASSWORD` | Password for database user `fotolog` |
 | `index-tick-secret` | `INDEX_TICK_SECRET` | 32 random bytes, hex (Cloud Scheduler's bearer token for `/api/index-tick`) |
+| `pds-invite-key` | `PDS_INVITE_KEY` | 32 random bytes, hex (signs requests to the PDS's invite service; see [pds.md](pds.md#the-invite-service)) |
 
 All were generated directly into Secret Manager and never written to disk. Only the runtime service account can read them. Mounted as `:latest`, so a new version takes effect on the next deploy. See [auth.md](auth.md) for rotation.
 

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pdsSignup, signupSettings } from "@/lib/db/schema";
 
@@ -50,10 +51,10 @@ vi.mock("@/lib/safe-fetch", () => ({ postToPds: (u: URL, b: unknown, h: unknown)
 const { checkSignupHandle, createPdsAccount } = await import("./signup-server");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-/** The PDS: createInviteCode gives a code; createAccount answers `account`. */
+/** The PDS server: the invite service gives a code; createAccount answers `account`. */
 const pds = (account: () => Response) =>
   postToPds.mockImplementation(async (url: URL) =>
-    url.pathname.endsWith("createInviteCode") ? json({ code: "pds-foto-log-com-abcde-fghij" }) : account(),
+    url.pathname === "/_foto-log/invite" ? json({ code: "pds-foto-log-com-abcde-fghij" }) : account(),
   );
 const input = { label: "newbie", email: "newbie@example.com", password: "correct horse" };
 
@@ -65,7 +66,7 @@ beforeEach(() => {
   didForName.mockResolvedValue(null);
   isNameHeld.mockResolvedValue(false);
   holderOfPdsHandle.mockResolvedValue(null);
-  process.env.PDS_ADMIN_PASSWORD = "admin-pw";
+  process.env.PDS_INVITE_KEY = "invite-key";
 });
 
 describe("checkSignupHandle", () => {
@@ -90,17 +91,22 @@ describe("checkSignupHandle", () => {
 });
 
 describe("createPdsAccount", () => {
-  it("mints a single-use invite with admin auth, creates the account and counts it", async () => {
+  it("gets a single-use invite from the invite service, creates the account and counts it", async () => {
     pds(() => json({ did: "did:plc:newbie", handle: "newbie.foto-log.com", accessJwt: "x", refreshJwt: "y" }));
     expect(await createPdsAccount(input)).toEqual({ ok: true, handle: "newbie.foto-log.com", did: "did:plc:newbie" });
     const [inviteUrl, inviteBody, inviteHeaders] = postToPds.mock.calls[0];
-    expect((inviteUrl as URL).pathname).toBe("/xrpc/com.atproto.server.createInviteCode");
-    expect(inviteBody).toEqual({ useCount: 1 });
-    expect((inviteHeaders as Record<string, string>).authorization).toBe(`Basic ${Buffer.from("admin:admin-pw").toString("base64")}`);
+    expect((inviteUrl as URL).href).toBe("https://pds.foto-log.com/_foto-log/invite");
+    expect(inviteBody).toEqual({ nonce: expect.stringMatching(/^[0-9a-f]{32}$/) });
+    const headers = inviteHeaders as Record<string, string>;
+    expect(Math.abs(Number(headers["x-foto-log-timestamp"]) - Date.now() / 1000)).toBeLessThan(5);
+    expect(headers["x-foto-log-signature"]).toBe(
+      createHmac("sha256", "invite-key").update(`${headers["x-foto-log-timestamp"]}.${JSON.stringify(inviteBody)}`).digest("hex"),
+    );
+    expect(headers.authorization).toBeUndefined();
     const [accountUrl, accountBody, accountHeaders] = postToPds.mock.calls[1];
     expect((accountUrl as URL).pathname).toBe("/xrpc/com.atproto.server.createAccount");
     expect(accountBody).toEqual({ handle: "newbie.foto-log.com", email: input.email, password: input.password, inviteCode: "pds-foto-log-com-abcde-fghij" });
-    // The admin password goes only to createInviteCode.
+    // The invite key goes only to the invite service.
     expect(accountHeaders).toEqual({});
     expect(inserted).toEqual([{ table: pdsSignup, values: { did: "did:plc:newbie", handle: "newbie.foto-log.com" } }]);
   });
@@ -131,8 +137,15 @@ describe("createPdsAccount", () => {
     expect(inserted).toEqual([]);
   });
 
-  it("is unavailable without the admin password", async () => {
-    delete process.env.PDS_ADMIN_PASSWORD;
+  it("fails cleanly when the invite service refuses", async () => {
+    postToPds.mockImplementation(async () => json({ error: "RateLimited" }, 429));
+    expect(await createPdsAccount(input)).toMatchObject({ ok: false, reason: "failed" });
+    expect(postToPds).toHaveBeenCalledTimes(1);
+    expect(inserted).toEqual([]);
+  });
+
+  it("is unavailable without the invite key", async () => {
+    delete process.env.PDS_INVITE_KEY;
     expect(await createPdsAccount(input)).toMatchObject({ ok: false, reason: "unavailable" });
     expect(postToPds).not.toHaveBeenCalled();
   });
