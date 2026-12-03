@@ -43,8 +43,8 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
       </p>
       {!canCreateAccounts() && (
         <p className="error">
-          This server doesn&rsquo;t have the PDS admin password (PDS_ADMIN_PASSWORD), so sign-up can&rsquo;t create
-          accounts.
+          This server doesn&rsquo;t have the invite service&rsquo;s key (PDS_INVITE_KEY), so sign-up can&rsquo;t
+          create accounts.
         </p>
       )}
       <SignupControls enabled={signup.settings.enabled} limited={signup.settings.limited} />
