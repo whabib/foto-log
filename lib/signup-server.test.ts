@@ -51,18 +51,21 @@ vi.mock("@/lib/safe-fetch", () => ({ postToPds: (u: URL, b: unknown, h: unknown)
 const { checkSignupHandle, createPdsAccount } = await import("./signup-server");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-/** The PDS server: the invite service gives a code; createAccount answers `account`. */
-const pds = (account: () => Response) =>
-  postToPds.mockImplementation(async (url: URL) =>
-    url.pathname === "/_foto-log/invite" ? json({ code: "pds-foto-log-com-abcde-fghij" }) : account(),
-  );
+/** The invite service (global fetch). */
+const inviteFetch = vi.fn();
+vi.stubGlobal("fetch", (url: string, init: RequestInit) => inviteFetch(url, init));
+/** The invite service gives a code; the PDS's createAccount answers `account`. */
+const pds = (account: () => Response) => {
+  inviteFetch.mockImplementation(async () => json({ code: "pds-foto-log-com-abcde-fghij" }));
+  postToPds.mockImplementation(async () => account());
+};
 const input = { label: "newbie", email: "newbie@example.com", password: "correct horse" };
 
 beforeEach(() => {
   settingsRow = undefined;
   signupsToday = 0;
   inserted.length = 0;
-  for (const f of [didForName, isNameHeld, holderOfPdsHandle, postToPds]) f.mockReset();
+  for (const f of [didForName, isNameHeld, holderOfPdsHandle, postToPds, inviteFetch]) f.mockReset();
   didForName.mockResolvedValue(null);
   isNameHeld.mockResolvedValue(false);
   holderOfPdsHandle.mockResolvedValue(null);
@@ -94,16 +97,18 @@ describe("createPdsAccount", () => {
   it("gets a single-use invite from the invite service, creates the account and counts it", async () => {
     pds(() => json({ did: "did:plc:newbie", handle: "newbie.foto-log.com", accessJwt: "x", refreshJwt: "y" }));
     expect(await createPdsAccount(input)).toEqual({ ok: true, handle: "newbie.foto-log.com", did: "did:plc:newbie" });
-    const [inviteUrl, inviteBody, inviteHeaders] = postToPds.mock.calls[0];
-    expect((inviteUrl as URL).href).toBe("https://pds.foto-log.com/_foto-log/invite");
+    const [inviteUrl, inviteInit] = inviteFetch.mock.calls[0] as [string, RequestInit];
+    expect(inviteUrl).toBe("http://10.128.0.2:3001/_foto-log/invite");
+    expect(inviteInit.method).toBe("POST");
+    const inviteBody = JSON.parse(inviteInit.body as string);
     expect(inviteBody).toEqual({ nonce: expect.stringMatching(/^[0-9a-f]{32}$/) });
-    const headers = inviteHeaders as Record<string, string>;
+    const headers = inviteInit.headers as Record<string, string>;
     expect(Math.abs(Number(headers["x-foto-log-timestamp"]) - Date.now() / 1000)).toBeLessThan(5);
     expect(headers["x-foto-log-signature"]).toBe(
-      createHmac("sha256", "invite-key").update(`${headers["x-foto-log-timestamp"]}.${JSON.stringify(inviteBody)}`).digest("hex"),
+      createHmac("sha256", "invite-key").update(`${headers["x-foto-log-timestamp"]}.${inviteInit.body}`).digest("hex"),
     );
     expect(headers.authorization).toBeUndefined();
-    const [accountUrl, accountBody, accountHeaders] = postToPds.mock.calls[1];
+    const [accountUrl, accountBody, accountHeaders] = postToPds.mock.calls[0];
     expect((accountUrl as URL).pathname).toBe("/xrpc/com.atproto.server.createAccount");
     expect(accountBody).toEqual({ handle: "newbie.foto-log.com", email: input.email, password: input.password, inviteCode: "pds-foto-log-com-abcde-fghij" });
     // The invite key goes only to the invite service.
@@ -138,9 +143,11 @@ describe("createPdsAccount", () => {
   });
 
   it("fails cleanly when the invite service refuses", async () => {
-    postToPds.mockImplementation(async () => json({ error: "RateLimited" }, 429));
+    inviteFetch.mockImplementation(async () => json({ error: "RateLimited" }, 429));
     expect(await createPdsAccount(input)).toMatchObject({ ok: false, reason: "failed" });
-    expect(postToPds).toHaveBeenCalledTimes(1);
+    inviteFetch.mockRejectedValue(new Error("connect ETIMEDOUT"));
+    expect(await createPdsAccount(input)).toMatchObject({ ok: false, reason: "failed" });
+    expect(postToPds).not.toHaveBeenCalled();
     expect(inserted).toEqual([]);
   });
 
@@ -148,5 +155,6 @@ describe("createPdsAccount", () => {
     delete process.env.PDS_INVITE_KEY;
     expect(await createPdsAccount(input)).toMatchObject({ ok: false, reason: "unavailable" });
     expect(postToPds).not.toHaveBeenCalled();
+    expect(inviteFetch).not.toHaveBeenCalled();
   });
 });
