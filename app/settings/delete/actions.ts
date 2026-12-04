@@ -39,7 +39,7 @@ export async function deleteAccountAction(_prev: DeleteState, form: FormData): P
     return {
       status: "error",
       message: deleteRecords
-        ? "We couldn't delete everything from your Bluesky repository. Nothing else was deleted. Please try again."
+        ? "We couldn't delete everything from your repository on Bluesky (or wherever your account is hosted). Nothing else was deleted. Please try again."
         : "Something went wrong. Nothing was deleted. Please try again.",
     };
   }
