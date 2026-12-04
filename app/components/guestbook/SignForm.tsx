@@ -44,7 +44,7 @@ export default function SignForm({ ownerDid, rkey }: { ownerDid: string; rkey: s
           {pending ? "Signing…" : "Sign"}
         </button>
       </div>
-      <p className="hint">Your entry is posted as a reply from your Bluesky account.</p>
+      <p className="hint">Your entry is posted as a reply from your Bluesky account (or wherever your account is hosted).</p>
       {state.status === "error" && (
         <p className="error" role="alert">
           {state.message} {state.login && <Link href="/login">Sign in</Link>}

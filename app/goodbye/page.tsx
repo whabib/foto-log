@@ -11,8 +11,8 @@ export default async function GoodbyePage({ searchParams }: PageProps<"/goodbye"
       <h1>Your Fotolog was deleted</h1>
       {kept === "1" ? (
         <p>
-          Your photos and friends are still in your Bluesky repository. If you sign in again, they&apos;ll be back on
-          a new Fotolog.
+          Your photos and friends are still in your repository on Bluesky (or wherever your account is hosted). If you
+          sign in again, they&apos;ll be back on a new Fotolog.
         </p>
       ) : (
         <p>Thanks for being part of Fotolog. You&apos;re welcome back any time.</p>
