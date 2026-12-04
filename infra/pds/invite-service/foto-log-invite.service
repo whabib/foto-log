@@ -8,19 +8,27 @@ Wants=network-online.target
 
 [Service]
 ExecStart=/usr/bin/node /opt/foto-log-invite/server.mjs
+# The VM's internal address (static, foto-log-pds-internal). Only the VPC
+# can reach it: the firewall lets nothing from outside in on 3001.
+Environment=INVITE_HOST=10.128.0.2
 Environment=INVITE_PORT=3001
 Environment=PDS_URL=http://127.0.0.1:3000
 Environment=INVITE_MAX_PER_HOUR=30
 Environment=INVITE_MAX_PER_DAY=200
-# Root-only files, handed to the service as read-only credentials in
-# $CREDENTIALS_DIRECTORY; the service's own user can't read the originals.
+# Root-only files, copied in as read-only credentials in
+# $CREDENTIALS_DIRECTORY when the service starts; the service's own user
+# can't read the originals. Restart after changing either.
 LoadCredential=pds.env:/pds/pds.env
 LoadCredential=invite-key:/etc/foto-log-invite/key
 Restart=on-failure
 RestartSec=5
 
-# Sandbox: a throwaway user, no writes, localhost only.
-DynamicUser=yes
+# Sandbox: its own system user (made at install, see docs/pds.md), no
+# writes, and it talks only to localhost and the VPC subnet (Cloud Run's
+# Direct VPC egress uses addresses from it). Not DynamicUser: with IPAddressDeny, systemd 255
+# hangs setting up a dynamic user and the service never starts.
+User=foto-log-invite
+Group=foto-log-invite
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -39,10 +47,11 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6
 IPAddressDeny=any
-IPAddressAllow=localhost
+IPAddressAllow=localhost 10.128.0.0/20
 CapabilityBoundingSet=
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
+# V8 uses memory protection keys, which @system-service leaves out.
+SystemCallFilter=@system-service pkey_alloc pkey_free pkey_mprotect
 UMask=0077
 MemoryMax=128M
 

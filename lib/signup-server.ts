@@ -129,8 +129,12 @@ export async function checkSignupHandle(input: string): Promise<HandleCheck> {
   return { ok: true, label, handle: `${label}${PDS_HANDLE_SUFFIX}`, name };
 }
 
-/** The invite service on the PDS server, which mints single-use invite codes (docs/pds.md). */
-const INVITE_SERVICE_PATH = "/_foto-log/invite";
+/**
+ * The invite service on the PDS server, which mints single-use invite codes
+ * (docs/pds.md). It's only reachable inside the VPC: Cloud Run reaches the
+ * VM's internal address through Direct VPC egress. PDS_INVITE_URL overrides it.
+ */
+const INVITE_SERVICE_URL = "http://10.128.0.2:3001/_foto-log/invite";
 
 function inviteKey(): string | null {
   return process.env.PDS_INVITE_KEY?.trim() || null;
@@ -158,10 +162,24 @@ async function mintInviteCode(key: string): Promise<{ ok: true; code: string } |
   const payload = { nonce: randomBytes(16).toString("hex") };
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHmac("sha256", key).update(`${timestamp}.${JSON.stringify(payload)}`).digest("hex");
-  const res = await pdsCall(INVITE_SERVICE_PATH, payload, { "x-foto-log-timestamp": timestamp, "x-foto-log-signature": signature });
-  const code = res.ok ? (res.data as { code?: unknown }).code : undefined;
-  if (typeof code === "string") return { ok: true, code };
-  return { ok: false, status: res.ok ? 200 : res.status, error: res.ok ? null : res.error.error };
+  // A plain fetch: postToPds's SSRF guard refuses private addresses, and
+  // this one is fixed configuration, not user input.
+  let res: Response;
+  try {
+    res = await fetch(process.env.PDS_INVITE_URL || INVITE_SERVICE_URL, {
+      method: "POST",
+      redirect: "error",
+      cache: "no-store",
+      headers: { "content-type": "application/json", "x-foto-log-timestamp": timestamp, "x-foto-log-signature": signature },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (err) {
+    return { ok: false, status: 0, error: String(err) };
+  }
+  const data = (await res.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
+  if (res.ok && typeof data.code === "string") return { ok: true, code: data.code };
+  return { ok: false, status: res.status, error: data.error ?? null };
 }
 
 export type CreateAccountResult =

@@ -119,7 +119,7 @@ People sign up at **foto-log.com/signup**. They pick a name (the handle `name.fo
 3. `createPdsAccount` takes the `pds-signup` advisory lock, so one sign-up at a time can't overshoot the cap. Under the lock it:
    1. checks that sign-up is on and today's count is under the cap;
    2. checks the name again;
-   3. gets a single-use invite code from the [invite service](#the-invite-service) on the PDS server, which calls `com.atproto.server.createInviteCode` with `useCount: 1`;
+   3. gets a single-use invite code from the [invite service](#the-invite-service) on the PDS server, over the VPC, which calls `com.atproto.server.createInviteCode` with `useCount: 1`;
    4. calls `com.atproto.server.createAccount` with it.
 
    On success it records the account in `pds_signup`. A refused or failed createAccount doesn't count, and its code is never used. Passwords, invite codes and the invite key are never logged.
@@ -142,16 +142,16 @@ The cap and the switches only cover new accounts on pds.foto-log.com, made at /s
 Minting invite codes needs the PDS admin password, which is full admin of the PDS (accounts, takedowns, every admin endpoint); the PDS has no narrower credential. So the web app doesn't hold it. A small service on the VM holds it instead, and does one thing: mint a single-use code.
 
 - **Code:** [`infra/pds/invite-service/server.mjs`](../infra/pds/invite-service/server.mjs), plain Node with no dependencies, on Ubuntu's `nodejs` package (kept up to date by unattended-upgrades). On the VM: `/opt/foto-log-invite/server.mjs`, run by `foto-log-invite.service` ([`foto-log-invite.service`](../infra/pds/invite-service/foto-log-invite.service)).
-- **Where:** it listens on `127.0.0.1:3001`. Caddy sends `https://pds.foto-log.com/_foto-log/invite` there ([`Caddyfile.snippet`](../infra/pds/invite-service/Caddyfile.snippet)); every other path still goes to the PDS.
+- **Where:** `http://10.128.0.2:3001/_foto-log/invite`, the VM's internal address on the `default` VPC, reserved as the static internal address `foto-log-pds-internal`. It isn't on the internet: Caddy doesn't route to it, and no firewall rule lets outside traffic in on port 3001 (`default-allow-internal` lets in the VPC's own `10.128.0.0/9`). The web app reaches it through Cloud Run's Direct VPC egress (network `default`, subnet `default`, `private-ranges-only`), which it already uses for Cloud SQL. The traffic is plain HTTP inside the VPC, which Google encrypts between hosts; the signature protects the request either way.
 - **Requests:** `POST` with a JSON body `{"nonce": "<random>"}` and two headers: `x-foto-log-timestamp` (Unix seconds) and `x-foto-log-signature`, the hex HMAC-SHA256 of `<timestamp>.<body>` with the shared key `pds-invite-key`. It refuses a bad signature, a timestamp more than 5 minutes off, or a nonce it has seen (401). Then it calls `com.atproto.server.createInviteCode` with `useCount: 1` on `http://127.0.0.1:3000` and returns `{"code": "…"}`. Nothing else is reachable through it.
 - **Its own limit:** 30 codes an hour and 200 in any 24 hours (`INVITE_MAX_PER_HOUR`, `INVITE_MAX_PER_DAY` in the unit), a second line behind foto-log's daily cap. It answers 429 past that, and /signup says something went wrong. The count is in memory, so a restart resets it. If the admin page's "Remove the daily limit" is meant for a busy day, raise these too.
-- **Secrets on the VM:** the service reads `PDS_ADMIN_PASSWORD` from `/pds/pds.env`, and its key from `/etc/foto-log-invite/key` (root, mode 600). systemd copies both in as credentials when the service starts, so after changing either, `sudo systemctl restart foto-log-invite`; the service itself runs as a throwaway user (`DynamicUser`) that can't read the originals, can't write anywhere, and can only open connections to localhost.
+- **Secrets on the VM:** the service reads `PDS_ADMIN_PASSWORD` from `/pds/pds.env`, and its key from `/etc/foto-log-invite/key` (root, mode 600). systemd copies both in as credentials when the service starts, so after changing either, `sudo systemctl restart foto-log-invite`; the service itself runs as the system user `foto-log-invite`, which can't read the originals, can't write anywhere, and can only talk to localhost and the `10.128.0.0/20` subnet (`IPAddressAllow`).
 - **Logs:** each code minted, and each refusal, goes to the journal (`sudo journalctl -u foto-log-invite -n 20`), and from there to Cloud Logging. The codes themselves aren't logged.
-- **Web app:** `lib/signup-server.ts` signs each request with `PDS_INVITE_KEY` (Secret Manager `pds-invite-key`). Without it, /signup says sign-up isn't available, and the admin page says so too.
+- **Web app:** `lib/signup-server.ts` signs each request with `PDS_INVITE_KEY` (Secret Manager `pds-invite-key`) and sends it to the internal address (`PDS_INVITE_URL` overrides it). It uses a plain `fetch`, since `postToPds`'s SSRF guard refuses private addresses. Without it, /signup says sign-up isn't available, and the admin page says so too.
 
 #### Setting it up
 
-Needs Warren's OK: it changes the PDS VM, its Caddyfile, and Cloud Run. Set up the service before deploying a web app that uses it, or sign-up is unavailable in between.
+Needs Warren's OK: it changes the PDS VM and Cloud Run. Set up the service before deploying a web app that uses it, or sign-up is unavailable in between.
 
 1. Make the key in Secret Manager and let the web app read it:
 
@@ -161,7 +161,14 @@ Needs Warren's OK: it changes the PDS VM, its Caddyfile, and Cloud Run. Set up t
      --member=serviceAccount:foto-log-web@foto-log-app.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
    ```
 
-2. Copy the code to the VM and install it (from the repo root, on the Mac):
+2. Keep the VM's internal address fixed, since the web app has it built in:
+
+   ```sh
+   gcloud compute addresses create foto-log-pds-internal --project=foto-log-app --region=us-central1 \
+     --subnet=default --addresses=10.128.0.2
+   ```
+
+3. Copy the code to the VM and install it (from the repo root, on the Mac):
 
    ```sh
    gcloud compute scp infra/pds/invite-service/server.mjs infra/pds/invite-service/foto-log-invite.service \
@@ -175,15 +182,17 @@ Needs Warren's OK: it changes the PDS VM, its Caddyfile, and Cloud Run. Set up t
 
    ```sh
    sudo apt-get install -y nodejs
+   sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin foto-log-invite
    sudo install -d /opt/foto-log-invite
    sudo install -m 644 /tmp/server.mjs /opt/foto-log-invite/server.mjs
    sudo install -m 644 /tmp/foto-log-invite.service /etc/systemd/system/foto-log-invite.service
    sudo systemctl daemon-reload && sudo systemctl enable --now foto-log-invite
-   sudo journalctl -u foto-log-invite -n 5   # "Listening on 127.0.0.1:3001"
+   sudo journalctl -u foto-log-invite -n 5   # "Listening on 10.128.0.2:3001"
+   curl -s -X POST http://10.128.0.2:3001/_foto-log/invite   # {"error":"Unauthorized"}
    ```
 
-3. Add `Caddyfile.snippet` at the top of the `pds.foto-log.com, *.pds.foto-log.com` site in `/pds/caddy/etc/caddy/Caddyfile` (keep a copy of the old one as `Caddyfile.pre-invite`), then `sudo docker restart caddy`. Caddy runs with host networking, so it reaches `127.0.0.1:3001`. Check: `curl -s -X POST https://pds.foto-log.com/_foto-log/invite` answers `{"error":"Unauthorized"}`, and `/xrpc/_health` still works.
-4. Deploy the web app with the key, and without the admin password:
+4. Make sure Cloud Run has Direct VPC egress (it does, for Cloud SQL): `gcloud run services describe foto-log-web --region=us-central1 --project=foto-log-app --format=yaml | grep -A1 network-interfaces`. From the Mac, `curl -m 5 http://10.128.0.2:3001/` should time out, and `https://pds.foto-log.com/_foto-log/invite` should be the PDS's 404.
+5. Deploy the web app with the key, and without the admin password:
 
    ```sh
    gcloud run services update foto-log-web --region=us-central1 --project=foto-log-app \
@@ -193,9 +202,9 @@ Needs Warren's OK: it changes the PDS VM, its Caddyfile, and Cloud Run. Set up t
    ```
 
    (Skip the parts that say the secret or binding isn't there.)
-5. Sign up a test account at foto-log.com/signup, check the admin page shows no warning, and check the journal shows one code minted.
+6. Sign up a test account at foto-log.com/signup, check the admin page shows no warning, and check the journal shows one code minted.
 
-To update the service: copy `server.mjs` again and `sudo systemctl restart foto-log-invite`. To rotate the key: add a new version of `pds-invite-key`, write it to `/etc/foto-log-invite/key` as in step 2, `sudo systemctl restart foto-log-invite`, then deploy the web app so it picks up `:latest`. Sign-ups fail between the two steps.
+To update the service: copy `server.mjs` again and `sudo systemctl restart foto-log-invite`. To rotate the key: add a new version of `pds-invite-key`, write it to `/etc/foto-log-invite/key` as in step 3, `sudo systemctl restart foto-log-invite`, then deploy the web app so it picks up `:latest`. Sign-ups fail between the two steps.
 
 `pdsadmin update` doesn't touch the service, but it replaces `compose.yaml`; see [The Caddy image](#the-caddy-image). The Caddyfile isn't replaced.
 

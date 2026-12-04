@@ -166,7 +166,8 @@ function main() {
     perHour: Number(process.env.INVITE_MAX_PER_HOUR ?? 30),
     perDay: Number(process.env.INVITE_MAX_PER_DAY ?? 200),
   });
-  createServer(handler).listen(port, "127.0.0.1", () => console.log(JSON.stringify({ msg: `Listening on 127.0.0.1:${port}` })));
+  const host = process.env.INVITE_HOST ?? "127.0.0.1";
+  createServer(handler).listen(port, host, () => console.log(JSON.stringify({ msg: `Listening on ${host}:${port}` })));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
