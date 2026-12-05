@@ -126,13 +126,8 @@ export async function signGuestbook(
   if (!target || target.did !== ownerDid) throw new GuestbookError("invalid", "That photo can't be found.");
 
   const before = await getGuestbook(ownerDid, post.uri, { fresh: true, strict: true });
-  // Threaded replies don't count toward the cap, but a full guestbook's
-  // threadgate closes the whole thread, so only its owner can still reply,
-  // even before that threadgate is written.
-  const full = before.count >= DEFAULT_GUESTBOOK_CAP;
-  if (full && (!parentUri || user.did !== ownerDid)) {
-    throw new GuestbookError("closed", "This guestbook is full.");
-  }
+  // Entries and threaded replies both count toward the cap.
+  if (before.count >= DEFAULT_GUESTBOOK_CAP) throw new GuestbookError("closed", "This guestbook is full.");
   let parent = { uri: post.uri, cid: post.cid };
   if (parentUri) {
     // The parent's CID comes from the thread we just read, never the form.
@@ -195,7 +190,7 @@ export async function signGuestbook(
   };
   pending.set(post.uri, [...(pending.get(post.uri)?.value ?? []), entry]);
 
-  if (!parentUri && before.count + 1 >= DEFAULT_GUESTBOOK_CAP) await tryClose(target);
+  if (before.count + 1 >= DEFAULT_GUESTBOOK_CAP) await tryClose(target);
 }
 
 /** Closes a full guestbook, logging rather than throwing. Retried on later reads after a while. */

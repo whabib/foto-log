@@ -69,6 +69,7 @@ describe("parseGuestbook", () => {
     expect(parseGuestbook({ thread: { $type: "app.bsky.feed.defs#notFoundPost" } })).toEqual({
       entries: [],
       count: 0,
+      shown: 0,
       closed: false,
       gated: false,
       who: "everyone",
@@ -180,7 +181,7 @@ describe("threaded replies", () => {
   const uri = (n: number) => `at://did:plc:u${n}/app.bsky.feed.post/r${n}`;
   const entry = (n: number, createdAt: string) => parseThreadReplies(thread([reply(n, createdAt)])).entries[0];
 
-  it("nests replies under their entry, oldest first, without counting them toward the cap", () => {
+  it("nests replies under their entry, oldest first, counting them toward the cap", () => {
     const g = parseGuestbook(
       thread([
         withReplies(reply(1, "2026-11-15T09:00:00Z"), [
@@ -189,7 +190,8 @@ describe("threaded replies", () => {
         ]),
       ]),
     );
-    expect(g.count).toBe(1);
+    expect(g.count).toBe(4);
+    expect(g.shown).toBe(4);
     const [first] = g.entries;
     expect(first.parentUri).toBeUndefined();
     expect(first.replies.map((r) => r.text)).toEqual(["hello 2", "hello 3"]);
@@ -227,11 +229,26 @@ describe("threaded replies", () => {
     const r3 = { ...entry(3, "2026-11-15T09:02:00Z"), parentUri: uri(2) };
     const orphan = { ...entry(4, "2026-11-15T09:03:00Z"), parentUri: "at://did:plc:gone/app.bsky.feed.post/x" };
     const g = buildGuestbook(indexed, [r3, r2, orphan]);
-    expect(g.count).toBe(1);
+    expect(g.count).toBe(3);
     expect(g.entries[0].replies.map((r) => r.text)).toEqual(["hello 2"]);
     expect(g.entries[0].replies[0].replies.map((r) => r.text)).toEqual(["hello 3"]);
     expect(findEntry(g.entries, uri(4))).toBeNull();
     expect(indexed.entries[0].replies).toEqual([]);
+  });
+
+  it("shows only the first entries and replies up to the cap, by time", () => {
+    const g = parseGuestbook(
+      thread([
+        withReplies(reply(1, "2026-11-15T09:00:00Z"), [reply(3, "2026-11-15T09:02:00Z")]),
+        reply(2, "2026-11-15T09:01:00Z"),
+      ]),
+      2,
+    );
+    expect(g.count).toBe(3);
+    expect(g.shown).toBe(2);
+    expect(g.closed).toBe(true);
+    expect(g.entries.map((e) => e.text)).toEqual(["hello 1", "hello 2"]);
+    expect(g.entries[0].replies).toEqual([]);
   });
 
   it("applies a hide we just wrote to replies too", () => {

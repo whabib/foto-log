@@ -32,8 +32,10 @@ export type GuestbookEntry = {
 export type Guestbook = {
   /** Direct replies to the photo's post, each with its threaded replies. */
   entries: GuestbookEntry[];
-  /** Entries counted toward the cap, including ones not shown. Threaded replies don't count. */
+  /** Entries and threaded replies counted toward the cap, including ones not shown. */
   count: number;
+  /** Entries and threaded replies shown, at most the cap. */
+  shown: number;
   /** True once a threadgate allows nobody to reply, or the cap is reached. */
   closed: boolean;
   /** True when the post's threadgate allows nobody to reply. */
@@ -203,10 +205,17 @@ function addPendingReplies(entries: GuestbookEntry[], pending: GuestbookEntry[])
   });
 }
 
+/** Keeps only the entries and replies in `keep`, without changing `entries`. */
+function keepOnly(entries: GuestbookEntry[], keep: Set<string>): GuestbookEntry[] {
+  return entries.filter((e) => keep.has(e.uri)).map((e) => ({ ...e, replies: keepOnly(e.replies, keep) }));
+}
+
 /**
  * The guestbook to show: the AppView's replies plus any signed from this
- * site that it hasn't indexed yet, oldest first, up to `cap` entries.
- * Pending threaded replies go under their parent, or are dropped if it's gone.
+ * site that it hasn't indexed yet, oldest first. Entries and threaded
+ * replies together count toward `cap`, and only the first `cap` of them,
+ * by time, are shown. Pending threaded replies go under their parent, or
+ * are dropped if it's gone.
  */
 export function buildGuestbook(
   thread: ThreadReplies,
@@ -222,10 +231,13 @@ export function buildGuestbook(
   );
   // Replies past the cap may slip in before the threadgate lands; they stay
   // on Bluesky but aren't shown here.
+  const all = sortEntries(Array.from(allEntries(entries)));
+  const count = all.length;
   return {
-    entries: entries.slice(0, cap),
-    count: entries.length,
-    closed: thread.gated || entries.length >= cap,
+    entries: count > cap ? keepOnly(entries, new Set(all.slice(0, cap).map((e) => e.uri))) : entries,
+    count,
+    shown: Math.min(count, cap),
+    closed: thread.gated || count >= cap,
     gated: thread.gated,
     who: thread.who,
   };
@@ -254,7 +266,7 @@ export function applyGate(thread: ThreadReplies, gate: { allow?: unknown; hidden
 }
 
 /** An empty guestbook, for photos whose post can't be read. */
-export const EMPTY_GUESTBOOK: Guestbook = { entries: [], count: 0, closed: false, gated: false, who: "everyone" };
+export const EMPTY_GUESTBOOK: Guestbook = { entries: [], count: 0, shown: 0, closed: false, gated: false, who: "everyone" };
 
 /** Splits an AT URI for a post into its repo DID and record key. */
 export function parsePostUri(uri: string): { did: string; rkey: string } | null {

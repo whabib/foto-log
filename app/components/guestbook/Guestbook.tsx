@@ -111,16 +111,16 @@ export default function Guestbook({
   /** Why the signed-in viewer can't sign, if they can't. */
   signBlocked?: string | null;
 }) {
-  const { entries, closed, count } = guestbook;
+  const { entries, closed, count, shown } = guestbook;
   const full = count >= DEFAULT_GUESTBOOK_CAP;
-  // Threaded replies don't count toward the cap, but a closed thread takes
+  // Replies count toward the cap too. Below it, a closed thread takes
   // replies only from its owner, as on Bluesky.
-  const canReply = signedIn && !signBlocked && (isOwner || !closed);
+  const canReply = signedIn && !signBlocked && !full && (isOwner || !closed);
   return (
     <section className="guestbook" aria-labelledby="guestbook-heading">
       <div className="guestbook-heading">
         <h3 id="guestbook-heading" className="rail-heading">
-          Guestbook Comments ({entries.length})
+          Guestbook Comments ({shown})
         </h3>
         <div className="who-can-comment">
           {full ? (
@@ -135,7 +135,7 @@ export default function Guestbook({
       </div>
       {entries.length === 0 && <p className="rail-empty">No entries yet. Be the first to sign!</p>}
       <Entries entries={entries} depth={1} ownerDid={ownerDid} rkey={rkey} isOwner={isOwner} canReply={canReply} />
-      {count > entries.length && (
+      {count > shown && (
         <p className="rail-empty">
           More replies are on <a href={bskyUrl ?? "#"}>Bluesky</a>.
         </p>
