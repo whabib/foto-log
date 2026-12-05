@@ -127,7 +127,12 @@ export async function signGuestbook(
 
   const before = await getGuestbook(ownerDid, post.uri, { fresh: true, strict: true });
   // Threaded replies don't count toward the cap, but a full guestbook's
-  // threadgate closes the whole thread, so only its owner can still reply.
+  // threadgate closes the whole thread, so only its owner can still reply,
+  // even before that threadgate is written.
+  const full = before.count >= DEFAULT_GUESTBOOK_CAP;
+  if (full && (!parentUri || user.did !== ownerDid)) {
+    throw new GuestbookError("closed", "This guestbook is full.");
+  }
   let parent = { uri: post.uri, cid: post.cid };
   if (parentUri) {
     // The parent's CID comes from the thread we just read, never the form.
@@ -137,8 +142,6 @@ export async function signGuestbook(
       throw new GuestbookError("invalid", "That conversation is too deep to reply to here. You can reply on Bluesky.");
     }
     parent = { uri: found.entry.uri, cid: found.entry.cid };
-  } else if (before.count >= DEFAULT_GUESTBOOK_CAP) {
-    throw new GuestbookError("closed", "This guestbook is full.");
   }
   // The owner can always sign their own guestbook below the cap, and reply in it.
   if (user.did !== ownerDid) {

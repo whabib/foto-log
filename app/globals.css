@@ -2244,3 +2244,20 @@ body:has(.member-theme) .account-menu li button:hover {
 .guestbook-form.reply-form {
   margin-top: 6px;
 }
+
+/* On narrow screens, keep deep threads readable: smaller indents, no reply
+   avatars, and no further indent past the third level. */
+@media (max-width: 560px) {
+  .entry-replies {
+    padding-left: 8px;
+  }
+
+  .entry-replies .entry-avatar {
+    display: none;
+  }
+
+  .entry-replies .entry-replies .entry-replies {
+    padding-left: 0;
+    border-left: none;
+  }
+}
