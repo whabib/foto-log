@@ -55,7 +55,7 @@ describe("parseGuestbook", () => {
     expect(parseGuestbook(thread([], { record: { allow: [] } })).closed).toBe(true);
     const g = parseGuestbook(thread([1, 2, 3].map((n) => reply(n, `2026-11-15T0${n}:00:00Z`))), 2);
     expect(g.closed).toBe(true);
-    expect(g.entries).toHaveLength(2);
+    expect(g.entries).toHaveLength(3);
     expect(g.count).toBe(3);
   });
 
@@ -69,7 +69,6 @@ describe("parseGuestbook", () => {
     expect(parseGuestbook({ thread: { $type: "app.bsky.feed.defs#notFoundPost" } })).toEqual({
       entries: [],
       count: 0,
-      shown: 0,
       closed: false,
       gated: false,
       who: "everyone",
@@ -191,7 +190,6 @@ describe("threaded replies", () => {
       ]),
     );
     expect(g.count).toBe(4);
-    expect(g.shown).toBe(4);
     const [first] = g.entries;
     expect(first.parentUri).toBeUndefined();
     expect(first.replies.map((r) => r.text)).toEqual(["hello 2", "hello 3"]);
@@ -236,7 +234,7 @@ describe("threaded replies", () => {
     expect(indexed.entries[0].replies).toEqual([]);
   });
 
-  it("shows only the first entries and replies up to the cap, by time", () => {
+  it("shows every entry and reply, even past the cap", () => {
     const g = parseGuestbook(
       thread([
         withReplies(reply(1, "2026-11-15T09:00:00Z"), [reply(3, "2026-11-15T09:02:00Z")]),
@@ -245,10 +243,9 @@ describe("threaded replies", () => {
       2,
     );
     expect(g.count).toBe(3);
-    expect(g.shown).toBe(2);
     expect(g.closed).toBe(true);
     expect(g.entries.map((e) => e.text)).toEqual(["hello 1", "hello 2"]);
-    expect(g.entries[0].replies).toEqual([]);
+    expect(g.entries[0].replies.map((r) => r.text)).toEqual(["hello 3"]);
   });
 
   it("applies a hide we just wrote to replies too", () => {
