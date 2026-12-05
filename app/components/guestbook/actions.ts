@@ -14,7 +14,8 @@ export type SignState = { status: "idle" } | { status: "signed" } | { status: "e
  * Signs the guestbook of `ownerDid`'s photo `rkey` as the signed-in user.
  * The reply target comes from the photo record itself, not the form, and
  * must be a post in the owner's own repository, so this can only reply to
- * that member's foto-log photo posts.
+ * that member's foto-log photo posts. A "parent" field makes it a threaded
+ * reply to that entry, which must already be in the guestbook.
  */
 export async function signGuestbookAction(
   ownerDid: string,
@@ -29,7 +30,9 @@ export async function signGuestbookAction(
   const photo = owner ? await fetchPhoto(owner, rkey) : null;
   if (!photo) return { status: "error", message: "That photo can't be found." };
   try {
-    await signGuestbook(user, owner!.did, photo.record.post, String(form.get("text") ?? ""));
+    const parent = form.get("parent");
+    const parentUri = typeof parent === "string" && parent ? parent : undefined;
+    await signGuestbook(user, owner!.did, photo.record.post, String(form.get("text") ?? ""), parentUri);
   } catch (err) {
     if (err instanceof GuestbookError) {
       return { status: "error", message: err.message, login: err.code === "session_expired" };

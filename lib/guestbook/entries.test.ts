@@ -3,6 +3,8 @@ import {
   allowRules,
   applyGate,
   buildGuestbook,
+  findEntry,
+  MAX_REPLY_DEPTH,
   parseGuestbook,
   parsePostUri,
   parseThreadReplies,
@@ -170,5 +172,71 @@ describe("hidden entries signed here", () => {
       hiddenReplies: ["at://did:plc:u1/app.bsky.feed.post/r1"],
     });
     expect(buildGuestbook(justHidden, [signed]).count).toBe(0);
+  });
+});
+
+describe("threaded replies", () => {
+  const withReplies = (r: ReturnType<typeof reply>, replies: unknown[]) => ({ ...r, replies });
+  const uri = (n: number) => `at://did:plc:u${n}/app.bsky.feed.post/r${n}`;
+  const entry = (n: number, createdAt: string) => parseThreadReplies(thread([reply(n, createdAt)])).entries[0];
+
+  it("nests replies under their entry, oldest first, without counting them toward the cap", () => {
+    const g = parseGuestbook(
+      thread([
+        withReplies(reply(1, "2026-11-15T09:00:00Z"), [
+          reply(3, "2026-11-15T09:05:00Z"),
+          withReplies(reply(2, "2026-11-15T09:02:00Z"), [reply(4, "2026-11-15T09:06:00Z")]),
+        ]),
+      ]),
+    );
+    expect(g.count).toBe(1);
+    const [first] = g.entries;
+    expect(first.parentUri).toBeUndefined();
+    expect(first.replies.map((r) => r.text)).toEqual(["hello 2", "hello 3"]);
+    expect(first.replies[0].parentUri).toBe(first.uri);
+    expect(first.replies[0].replies.map((r) => r.text)).toEqual(["hello 4"]);
+    expect(findEntry(g.entries, uri(4))?.depth).toBe(3);
+  });
+
+  it("drops hidden replies along with the replies under them", () => {
+    const g = parseGuestbook(
+      thread(
+        [
+          withReplies(reply(1, "2026-11-15T09:00:00Z"), [
+            withReplies(reply(2, "2026-11-15T09:01:00Z"), [reply(3, "2026-11-15T09:02:00Z")]),
+          ]),
+        ],
+        { record: { hiddenReplies: [uri(2)] } },
+      ),
+    );
+    expect(g.entries[0].replies).toEqual([]);
+    expect(findEntry(g.entries, uri(3))).toBeNull();
+  });
+
+  it("stops at the deepest level shown", () => {
+    let node: unknown = reply(MAX_REPLY_DEPTH + 1, "2026-11-15T10:00:00Z");
+    for (let n = MAX_REPLY_DEPTH; n >= 1; n--) node = withReplies(reply(n, "2026-11-15T09:00:00Z"), [node]);
+    const g = parseGuestbook(thread([node]));
+    expect(findEntry(g.entries, uri(MAX_REPLY_DEPTH))?.depth).toBe(MAX_REPLY_DEPTH);
+    expect(findEntry(g.entries, uri(MAX_REPLY_DEPTH + 1))).toBeNull();
+  });
+
+  it("adds pending replies under their parent without changing the cached thread", () => {
+    const indexed = parseThreadReplies(thread([reply(1, "2026-11-15T09:00:00Z")]));
+    const r2 = { ...entry(2, "2026-11-15T09:01:00Z"), parentUri: uri(1) };
+    const r3 = { ...entry(3, "2026-11-15T09:02:00Z"), parentUri: uri(2) };
+    const orphan = { ...entry(4, "2026-11-15T09:03:00Z"), parentUri: "at://did:plc:gone/app.bsky.feed.post/x" };
+    const g = buildGuestbook(indexed, [r3, r2, orphan]);
+    expect(g.count).toBe(1);
+    expect(g.entries[0].replies.map((r) => r.text)).toEqual(["hello 2"]);
+    expect(g.entries[0].replies[0].replies.map((r) => r.text)).toEqual(["hello 3"]);
+    expect(findEntry(g.entries, uri(4))).toBeNull();
+    expect(indexed.entries[0].replies).toEqual([]);
+  });
+
+  it("applies a hide we just wrote to replies too", () => {
+    const t = parseThreadReplies(thread([withReplies(reply(1, "2026-11-15T09:00:00Z"), [reply(2, "2026-11-15T09:01:00Z")])]));
+    expect(applyGate(t, { hiddenReplies: [uri(2)] }).entries[0].replies).toEqual([]);
+    expect(t.entries[0].replies).toHaveLength(1);
   });
 });

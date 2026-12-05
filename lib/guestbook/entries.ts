@@ -2,6 +2,12 @@
 export const DEFAULT_GUESTBOOK_CAP = 100;
 /** Bluesky's limit on post text. */
 export const MAX_ENTRY_GRAPHEMES = 300;
+/**
+ * How deep replies to guestbook entries are read and shown: 1 is the
+ * entries themselves, 2 replies to them, and so on. Deeper replies stay
+ * on Bluesky.
+ */
+export const MAX_REPLY_DEPTH = 6;
 
 export type GuestbookEntry = {
   uri: string;
@@ -17,11 +23,16 @@ export type GuestbookEntry = {
   text: string;
   facets: unknown[] | undefined;
   createdAt: string;
+  /** The entry this replies to, for a threaded reply; absent for an entry itself. */
+  parentUri?: string;
+  /** Threaded replies to this entry, oldest first. */
+  replies: GuestbookEntry[];
 };
 
 export type Guestbook = {
+  /** Direct replies to the photo's post, each with its threaded replies. */
   entries: GuestbookEntry[];
-  /** Replies counted toward the cap, including ones not shown. */
+  /** Entries counted toward the cap, including ones not shown. Threaded replies don't count. */
   count: number;
   /** True once a threadgate allows nobody to reply, or the cap is reached. */
   closed: boolean;
@@ -99,8 +110,10 @@ const str = (v: unknown) => (typeof v === "string" ? v : null);
 
 /**
  * Turns an app.bsky.feed.getPostThread response into guestbook entries:
- * direct replies to the photo's post, oldest first, without replies the
- * owner hid, blocked or deleted ones, or posts labeled to be hidden.
+ * direct replies to the photo's post, oldest first, each with its threaded
+ * replies down to MAX_REPLY_DEPTH. Replies the owner hid, blocked or
+ * deleted ones, and posts labeled to be hidden are left out, along with
+ * the replies under them.
  */
 export function parseThreadReplies(body: unknown): ThreadReplies {
   const thread = isObj(body) && isObj(body.thread) ? body.thread : null;
@@ -114,7 +127,13 @@ export function parseThreadReplies(body: unknown): ThreadReplies {
   const who = gate ? whoCanSign(gate.allow) : "everyone";
   const gated = who === "nobody";
 
-  const replies = Array.isArray(thread.replies) ? thread.replies : [];
+  const entries = parseReplies(thread.replies, hidden, 1);
+  return { entries, gated, who, hidden: [...hidden] };
+}
+
+/** Parses one level of a thread's replies, and the levels under it down to MAX_REPLY_DEPTH. */
+function parseReplies(replies: unknown, hidden: Set<string>, depth: number, parentUri?: string): GuestbookEntry[] {
+  if (!Array.isArray(replies) || depth > MAX_REPLY_DEPTH) return [];
   const entries: GuestbookEntry[] = [];
   for (const reply of replies) {
     if (!isObj(reply) || reply.$type !== "app.bsky.feed.defs#threadViewPost" || !isObj(reply.post)) continue;
@@ -141,26 +160,66 @@ export function parseThreadReplies(body: unknown): ThreadReplies {
       text: str(record.text) ?? "",
       facets: Array.isArray(record.facets) ? record.facets : undefined,
       createdAt: str(record.createdAt) ?? str(post.indexedAt) ?? "",
+      ...(parentUri ? { parentUri } : {}),
+      replies: parseReplies(reply.replies, hidden, depth + 1, uri),
     });
   }
-  return { entries: sortEntries(entries), gated, who, hidden: [...hidden] };
+  return sortEntries(entries);
 }
 
 function sortEntries(entries: GuestbookEntry[]): GuestbookEntry[] {
   return entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.uri.localeCompare(b.uri));
 }
 
+/** Every entry in a tree of entries, replies included. */
+export function* allEntries(entries: GuestbookEntry[]): Generator<GuestbookEntry> {
+  for (const e of entries) {
+    yield e;
+    yield* allEntries(e.replies);
+  }
+}
+
+/** Finds an entry or threaded reply by URI, with its depth (1 for an entry itself). */
+export function findEntry(
+  entries: GuestbookEntry[],
+  uri: string,
+  depth = 1,
+): { entry: GuestbookEntry; depth: number } | null {
+  for (const e of entries) {
+    if (e.uri === uri) return { entry: e, depth };
+    const found = findEntry(e.replies, uri, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Adds pending threaded replies under their parents, without changing `entries`, which may be cached. */
+function addPendingReplies(entries: GuestbookEntry[], pending: GuestbookEntry[]): GuestbookEntry[] {
+  return entries.map((e) => {
+    const mine = pending.filter((p) => p.parentUri === e.uri).map((p) => ({ ...p, replies: [] }));
+    const replies = addPendingReplies([...e.replies, ...mine], pending);
+    const changed = mine.length > 0 || replies.some((r, i) => r !== e.replies[i]);
+    return changed ? { ...e, replies: sortEntries(replies) } : e;
+  });
+}
+
 /**
  * The guestbook to show: the AppView's replies plus any signed from this
- * site that it hasn't indexed yet, oldest first, up to `cap`.
+ * site that it hasn't indexed yet, oldest first, up to `cap` entries.
+ * Pending threaded replies go under their parent, or are dropped if it's gone.
  */
 export function buildGuestbook(
   thread: ThreadReplies,
   pending: GuestbookEntry[] = [],
   cap = DEFAULT_GUESTBOOK_CAP,
 ): Guestbook {
-  const seen = new Set([...thread.entries.map((e) => e.uri), ...thread.hidden]);
-  const entries = sortEntries([...thread.entries, ...pending.filter((e) => !seen.has(e.uri))]);
+  const seen = new Set([...Array.from(allEntries(thread.entries), (e) => e.uri), ...thread.hidden]);
+  const fresh = pending.filter((e) => !seen.has(e.uri));
+  const top = fresh.filter((e) => !e.parentUri).map((e) => ({ ...e, replies: [] }));
+  const entries = addPendingReplies(
+    sortEntries([...thread.entries, ...top]),
+    fresh.filter((e) => e.parentUri),
+  );
   // Replies past the cap may slip in before the threadgate lands; they stay
   // on Bluesky but aren't shown here.
   return {
@@ -184,8 +243,10 @@ export function parseGuestbook(body: unknown, cap = DEFAULT_GUESTBOOK_CAP): Gues
 export function applyGate(thread: ThreadReplies, gate: { allow?: unknown; hiddenReplies?: string[] }): ThreadReplies {
   const hidden = gate.hiddenReplies ?? [];
   const who = whoCanSign(gate.allow);
+  const unhidden = (entries: GuestbookEntry[]): GuestbookEntry[] =>
+    entries.filter((e) => !hidden.includes(e.uri)).map((e) => ({ ...e, replies: unhidden(e.replies) }));
   return {
-    entries: thread.entries.filter((e) => !hidden.includes(e.uri)),
+    entries: unhidden(thread.entries),
     gated: who === "nobody",
     who,
     hidden,
