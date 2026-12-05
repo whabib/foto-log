@@ -3,12 +3,14 @@ import { RichText } from "@atproto/api";
 import LocalTime from "@/app/components/LocalTime";
 import {
   DEFAULT_GUESTBOOK_CAP,
+  MAX_REPLY_DEPTH,
   type Guestbook as GuestbookData,
   type GuestbookEntry,
   WHO_CAN_SIGN_LABELS,
 } from "@/lib/guestbook/entries";
 import { displayName, memberPath } from "@/lib/photos/urls";
 import HideButton from "./HideButton";
+import ReplyButton from "./ReplyButton";
 import SignForm from "./SignForm";
 import CommentSettings from "./CommentSettings";
 
@@ -32,6 +34,65 @@ function EntryText({ entry }: { entry: GuestbookEntry }) {
   );
 }
 
+/** A list of entries, or of threaded replies to one, each with its own replies under it. */
+function Entries({
+  entries,
+  depth,
+  ownerDid,
+  rkey,
+  isOwner,
+  canReply,
+}: {
+  entries: GuestbookEntry[];
+  depth: number;
+  ownerDid: string;
+  rkey: string;
+  isOwner: boolean;
+  canReply: boolean;
+}) {
+  return (
+    <ol className={depth === 1 ? "guestbook-entries" : "entry-replies"}>
+      {entries.map((e) => (
+        <li key={e.uri} className="entry">
+          {e.author.avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="entry-avatar" src={e.author.avatar} alt="" width={36} height={36} loading="lazy" />
+          ) : (
+            <span className="entry-avatar avatar-empty" aria-hidden="true" />
+          )}
+          <div className="entry-body">
+            <p className="byline">
+              <Link href={memberPath(e.author)}>{displayName(e.author)}</Link>{" "}
+              <span className="said">
+                said on <LocalTime iso={e.createdAt} />
+              </span>
+              {isOwner && e.author.did !== ownerDid && (
+                <>
+                  {" "}
+                  <HideButton ownerDid={ownerDid} rkey={rkey} entryUri={e.uri} />
+                </>
+              )}
+            </p>
+            <EntryText entry={e} />
+            {/* Replies below the deepest level we read wouldn't show here. */}
+            {canReply && depth < MAX_REPLY_DEPTH && <ReplyButton ownerDid={ownerDid} rkey={rkey} entryUri={e.uri} />}
+            {e.replies.length > 0 && (
+              <Entries
+                entries={e.replies}
+                depth={depth + 1}
+                ownerDid={ownerDid}
+                rkey={rkey}
+                isOwner={isOwner}
+                canReply={canReply}
+              />
+            )}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function Guestbook({
   guestbook,
   ownerDid,
@@ -52,11 +113,14 @@ export default function Guestbook({
 }) {
   const { entries, closed, count } = guestbook;
   const full = count >= DEFAULT_GUESTBOOK_CAP;
+  // Replies count toward the cap too. Below it, a closed thread takes
+  // replies only from its owner, as on Bluesky.
+  const canReply = signedIn && !signBlocked && !full && (isOwner || !closed);
   return (
     <section className="guestbook" aria-labelledby="guestbook-heading">
       <div className="guestbook-heading">
         <h3 id="guestbook-heading" className="rail-heading">
-          Guestbook Comments ({entries.length})
+          Guestbook Comments ({count})
         </h3>
         <div className="who-can-comment">
           {full ? (
@@ -70,38 +134,7 @@ export default function Guestbook({
         </div>
       </div>
       {entries.length === 0 && <p className="rail-empty">No entries yet. Be the first to sign!</p>}
-      <ol className="guestbook-entries">
-        {entries.map((e) => (
-          <li key={e.uri} className="entry">
-            {e.author.avatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img className="entry-avatar" src={e.author.avatar} alt="" width={36} height={36} loading="lazy" />
-            ) : (
-              <span className="entry-avatar avatar-empty" aria-hidden="true" />
-            )}
-            <div className="entry-body">
-              <p className="byline">
-                <Link href={memberPath(e.author)}>{displayName(e.author)}</Link>{" "}
-                <span className="said">
-                  said on <LocalTime iso={e.createdAt} />
-                </span>
-                {isOwner && e.author.did !== ownerDid && (
-                  <>
-                    {" "}
-                    <HideButton ownerDid={ownerDid} rkey={rkey} entryUri={e.uri} />
-                  </>
-                )}
-              </p>
-              <EntryText entry={e} />
-            </div>
-          </li>
-        ))}
-      </ol>
-      {count > entries.length && (
-        <p className="rail-empty">
-          More replies are on <a href={bskyUrl ?? "#"}>Bluesky</a>.
-        </p>
-      )}
+      <Entries entries={entries} depth={1} ownerDid={ownerDid} rkey={rkey} isOwner={isOwner} canReply={canReply} />
       {full ? (
         <p className="rail-empty">This guestbook is full.</p>
       ) : closed && !isOwner ? (

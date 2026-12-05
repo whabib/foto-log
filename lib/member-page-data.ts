@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { blueskyProfile } from "@/lib/bsky-profile";
 import { primaryNames } from "@/lib/fotolog-name-server";
 import { isMember, isOnList } from "@/lib/friends-server";
-import type { Guestbook } from "@/lib/guestbook/entries";
+import { allEntries, type Guestbook, type GuestbookEntry } from "@/lib/guestbook/entries";
 import { getGuestbook, mayReply, notAllowedMessage } from "@/lib/guestbook/server";
 import { memberPageLook } from "@/lib/member-settings";
 import { resolveMemberPage } from "@/lib/member-resolve-server";
@@ -139,18 +139,20 @@ async function uploaderOf(did: string): Promise<MemberRef> {
   }
 }
 
-/** Adds each guestbook author's primary Fotolog name, without touching the cached entries. */
+/** Adds each guestbook author's primary Fotolog name, replies included, without touching the cached entries. */
 async function withAuthorNames(guestbook: Guestbook): Promise<Guestbook> {
   if (guestbook.entries.length === 0) return guestbook;
-  const names = await primaryNames(guestbook.entries.map((e) => e.author.did)).catch((err) => {
+  const dids = [...new Set(Array.from(allEntries(guestbook.entries), (e) => e.author.did))];
+  const names = await primaryNames(dids).catch((err) => {
     log.warn("Couldn't load guestbook names", { err });
     return new Map<string, string>();
   });
   if (names.size === 0) return guestbook;
-  return {
-    ...guestbook,
-    entries: guestbook.entries.map((e) =>
-      names.has(e.author.did) ? { ...e, author: { ...e.author, name: names.get(e.author.did) } } : e,
-    ),
-  };
+  const named = (entries: GuestbookEntry[]): GuestbookEntry[] =>
+    entries.map((e) => ({
+      ...e,
+      author: names.has(e.author.did) ? { ...e.author, name: names.get(e.author.did) } : e.author,
+      replies: named(e.replies),
+    }));
+  return { ...guestbook, entries: named(guestbook.entries) };
 }

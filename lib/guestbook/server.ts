@@ -10,9 +10,11 @@ import {
   buildGuestbook,
   DEFAULT_GUESTBOOK_CAP,
   EMPTY_GUESTBOOK,
+  findEntry,
   type Guestbook,
   type GuestbookEntry,
   MAX_ENTRY_GRAPHEMES,
+  MAX_REPLY_DEPTH,
   parsePostUri,
   parseThreadReplies,
   type ThreadReplies,
@@ -37,7 +39,7 @@ const closeAttempts = new TtlCache<string, true>(10 * 60_000, 2000);
 async function fetchThread(postUri: string): Promise<ThreadReplies | null> {
   const url = new URL("/xrpc/app.bsky.feed.getPostThread", APPVIEW);
   url.searchParams.set("uri", postUri);
-  url.searchParams.set("depth", "1");
+  url.searchParams.set("depth", String(MAX_REPLY_DEPTH));
   url.searchParams.set("parentHeight", "0");
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(5000), cache: "no-store" });
@@ -99,14 +101,17 @@ export class GuestbookError extends Error {
 /**
  * Signs a photo's guestbook as `user`: posts a reply to the photo's
  * Bluesky post from their own account. `ownerDid` is the photo's owner; the
- * post must be in their repository. When this fills the guestbook, the
- * owner's threadgate closes it to further replies from any client.
+ * post must be in their repository. With `parentUri`, posts a threaded
+ * reply to that entry instead, which must be in this guestbook. When an
+ * entry fills the guestbook, the owner's threadgate closes it to further
+ * replies from any client.
  */
 export async function signGuestbook(
   user: CurrentUser,
   ownerDid: string,
   post: { uri: string; cid: string },
   text: string,
+  parentUri?: string,
 ): Promise<void> {
   const body = text.trim();
   if (!body) throw new GuestbookError("invalid", "Write something first.");
@@ -121,8 +126,19 @@ export async function signGuestbook(
   if (!target || target.did !== ownerDid) throw new GuestbookError("invalid", "That photo can't be found.");
 
   const before = await getGuestbook(ownerDid, post.uri, { fresh: true, strict: true });
+  // Entries and threaded replies both count toward the cap.
   if (before.count >= DEFAULT_GUESTBOOK_CAP) throw new GuestbookError("closed", "This guestbook is full.");
-  // The owner can always sign their own guestbook below the cap.
+  let parent = { uri: post.uri, cid: post.cid };
+  if (parentUri) {
+    // The parent's CID comes from the thread we just read, never the form.
+    const found = findEntry(before.entries, parentUri);
+    if (!found) throw new GuestbookError("invalid", "That comment can't be found.");
+    if (found.depth >= MAX_REPLY_DEPTH) {
+      throw new GuestbookError("invalid", "That conversation is too deep to reply to here. You can reply on Bluesky.");
+    }
+    parent = { uri: found.entry.uri, cid: found.entry.cid };
+  }
+  // The owner can always sign their own guestbook below the cap, and reply in it.
   if (user.did !== ownerDid) {
     if (before.gated) throw new GuestbookError("closed", "This guestbook is closed.");
     if (!(await mayReply(before, ownerDid, user.did))) {
@@ -145,7 +161,7 @@ export async function signGuestbook(
     f.features.every((feat) => feat.$type !== "app.bsky.richtext.facet#mention"),
   );
   const createdAt = new Date().toISOString();
-  const ref = { uri: post.uri, cid: post.cid };
+  const root = { uri: post.uri, cid: post.cid };
   const { data } = await agent.com.atproto.repo.createRecord({
     repo: user.did,
     collection: POST_COLLECTION,
@@ -153,7 +169,7 @@ export async function signGuestbook(
       $type: POST_COLLECTION,
       text: rt.text,
       ...(facets.length ? { facets } : {}),
-      reply: { root: ref, parent: ref },
+      reply: { root, parent },
       createdAt,
     },
   });
@@ -169,6 +185,8 @@ export async function signGuestbook(
     text: rt.text,
     facets: facets.length ? facets : undefined,
     createdAt,
+    ...(parentUri ? { parentUri: parent.uri } : {}),
+    replies: [],
   };
   pending.set(post.uri, [...(pending.get(post.uri)?.value ?? []), entry]);
 
