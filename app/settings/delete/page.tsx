@@ -5,6 +5,7 @@ import { isBuiltInAdmin } from "@/lib/admin-server";
 import { getCurrentUser } from "@/lib/auth";
 import { getGroup, memberCount } from "@/lib/groups-server";
 import { resolveActor } from "@/lib/identity";
+import { FOTO_LOG_PDS_URL } from "@/lib/pds-handles-server";
 import DeleteAccountForm from "./DeleteAccountForm";
 
 export const metadata: Metadata = { title: "Delete Account · Settings · Fotolog" };
@@ -20,6 +21,7 @@ export default async function DeleteAccountPage() {
   ]);
   const handle = actor?.handle ?? user.handle;
   const members = group ? await memberCount(user.did) : 0;
+  const onFotoLogPds = actor?.pds.origin === FOTO_LOG_PDS_URL;
 
   return (
     <section className="settings-section delete-account" aria-labelledby="delete-heading">
@@ -54,7 +56,13 @@ export default async function DeleteAccountPage() {
             photos and guestbook entries stay there. Photos you posted to groups stay with the groups. Your
             Fotolog name is held for you for {NAME_HOLD_DAYS} days, in case you come back.
           </p>
-          <DeleteAccountForm handle={handle} did={user.did} />
+          {onFotoLogPds && (
+            <p>
+              Your account itself is on foto-log.com&apos;s own server, so you can also delete it here, along with
+              everything in it.
+            </p>
+          )}
+          <DeleteAccountForm handle={handle} did={user.did} onFotoLogPds={onFotoLogPds} />
         </>
       )}
     </section>
