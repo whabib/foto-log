@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import CdnImg from "@/app/components/CdnImg";
 import { redirect } from "next/navigation";
 import { browserAccounts, MAX_ACCOUNTS } from "@/lib/auth";
-import { blueskyAvatar } from "@/lib/bsky-profile";
+import { shownAvatars } from "@/lib/shown-profile-server";
 import { primaryNames } from "@/lib/fotolog-name-server";
 import AccountActions from "./AccountActions";
 
@@ -21,7 +22,9 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
   const message = typeof error === "string" ? (ERRORS[error] ?? null) : null;
   const [names, avatars] = await Promise.all([
     primaryNames(accounts.map((a) => a.did)).catch(() => new Map<string, string>()),
-    Promise.all(accounts.map((a) => blueskyAvatar(a.did).catch(() => null))),
+    shownAvatars(accounts.map((a) => a.did))
+      .then((byDid) => accounts.map((a) => byDid.get(a.did) ?? null))
+      .catch(() => accounts.map(() => null)),
   ]);
 
   return (
@@ -43,8 +46,7 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
                 <input type="hidden" name="did" value={a.did} />
                 <button type="submit" disabled={a.current} aria-label={a.current ? undefined : `Switch to ${name ?? handle}`}>
                   {avatars[i] ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className="account-avatar" src={avatars[i]!} alt="" width={40} height={40} />
+                    <CdnImg className="account-avatar" src={avatars[i]!} alt="" width={40} height={40} />
                   ) : (
                     <span className="account-avatar avatar-empty" aria-hidden="true" />
                   )}

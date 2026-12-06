@@ -15,3 +15,8 @@ export function handleKind(pds: string | URL | null | undefined): string {
   if (host === "bsky.social" || host.endsWith(".bsky.network") || host.endsWith(".bsky.social")) return "Bluesky handle";
   return "handle";
 }
+
+/** Whether an account's PDS URL is foto-log's own PDS, pds.foto-log.com. */
+export function isFotoLogPds(pds: string | URL | null | undefined): boolean {
+  return handleKind(pds) === "foto-log handle";
+}

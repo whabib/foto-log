@@ -559,12 +559,12 @@ export const schemaDict = {
     lexicon: 1,
     id: 'com.foto-log.profile',
     description:
-      "How a member's fotolog page looks on foto-log.com: images the member uploaded for it.",
+      "How a member's fotolog page looks on foto-log.com: images the member uploaded for it, and what they say about themselves.",
     defs: {
       main: {
         type: 'record',
         description:
-          "One per member, with the record key 'self'. Every field is optional; a missing field means the member hasn't set that image.",
+          "One per member, with the record key 'self'. Every field is optional; a missing field means the member hasn't set it.",
         key: 'literal:self',
         record: {
           type: 'object',
@@ -593,6 +593,18 @@ export const schemaDict = {
               ref: 'lex:com.foto-log.profile#image',
               description:
                 "The member's profile photo on foto-log.com, in place of their Bluesky avatar.",
+            },
+            aboutMe: {
+              type: 'string',
+              description:
+                'What the member says about themselves, as Markdown. Shown on foto-log.com in place of the bio from their profile.',
+              maxGraphemes: 2000,
+              maxLength: 20000,
+            },
+            hideBio: {
+              type: 'boolean',
+              description:
+                "When true and aboutMe isn't set, no About Me is shown at all, rather than the bio from the member's profile.",
             },
             updatedAt: {
               type: 'string',

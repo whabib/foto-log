@@ -78,8 +78,7 @@ export default async function MembersPage({ searchParams }: PageProps<"/members"
                 <div className="group-entry-body">
                   <h2 className="group-entry-name member-entry-name">
                     {m.avatar && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={m.avatar} alt="" className="member-entry-avatar" loading="lazy" />
+                      <CdnImg src={m.avatar} alt="" className="member-entry-avatar" loading="lazy" />
                     )}
                     <Link href={href}>{name}</Link>
                   </h2>

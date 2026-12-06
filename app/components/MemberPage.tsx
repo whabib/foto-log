@@ -6,9 +6,10 @@ import GroupBox from "@/app/components/groups/GroupBox";
 import GroupsColumn from "@/app/components/groups/GroupsColumn";
 import Guestbook from "@/app/components/guestbook/Guestbook";
 import ViewBeacon from "@/app/components/ViewBeacon";
+import AboutPopup from "@/app/components/AboutPopup";
 import { EMPTY_GUESTBOOK, type Guestbook as GuestbookData } from "@/lib/guestbook/entries";
 import DeleteButton from "@/app/[actor]/[date]/DeleteButton";
-import type { GroupInfo } from "@/lib/member-page-data";
+import type { GroupInfo, ShownAbout } from "@/lib/member-page-data";
 import type { Member } from "@/lib/member-resolve-server";
 import { isHexColor, type MemberPageLook } from "@/lib/member-settings";
 import type { StoredPhoto } from "@/lib/photos/server";
@@ -57,7 +58,10 @@ export function storedPhotoPath(owner: Member, photo: StoredPhoto): string {
 export type MemberPageProps = {
   owner: Member;
   look: MemberPageLook;
+  /** The profile photo's URL: the member's foto-log photo, else their profile's avatar; null for the placeholder. */
   avatar: string | null;
+  /** The About Me (or the profile's bio) to show when the name is clicked, if any. */
+  about?: ShownAbout | null;
   /** The photo in the center, or null if the member has none yet. */
   photo: StoredPhoto | null;
   /** The member's newest photos, newest first. */
@@ -96,7 +100,8 @@ export default function MemberPage(props: MemberPageProps) {
       look={look}
       images={images}
       signedIn={signedIn}
-      description={props.group?.description}
+      // A group's About Me (or bio) also shows under its title.
+      descriptionHtml={props.group ? props.about?.html : null}
     >
         <div className="member-cols">
           <main className="member-center">
@@ -123,12 +128,15 @@ export default function MemberPage(props: MemberPageProps) {
 
           <aside className="member-left">
             <h2 className="member-name">
-              <Link href={memberPath(owner)}>{who}</Link>
+              {props.about ? (
+                <AboutPopup name={who} avatar={avatar} html={props.about.html} source={props.about.source} />
+              ) : (
+                <Link href={memberPath(owner)}>{who}</Link>
+              )}
             </h2>
             <div className="about-me">
               {avatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img className="avatar" src={avatar} alt="" width={50} height={50} />
+                <CdnImg className="avatar" src={avatar} alt="" width={50} height={50} />
               ) : (
                 <div className="avatar avatar-empty" aria-hidden="true" />
               )}
@@ -212,15 +220,15 @@ export function MemberFrame({
   look,
   images,
   signedIn,
-  description,
+  descriptionHtml,
   children,
 }: {
   owner: Member;
   look: MemberPageLook;
   images?: MemberImages;
   signedIn: boolean;
-  /** A group's Bluesky profile description, shown under its title. */
-  description?: string | null;
+  /** A group's About Me (or bio) as safe HTML (lib/about-text), shown under its title. */
+  descriptionHtml?: string | null;
   children: ReactNode;
 }) {
   const titleImage = images?.titleImage ?? null;
@@ -263,7 +271,9 @@ export function MemberFrame({
               )}
             </Link>
           </h1>
-          {description && <p className="member-description">{description}</p>}
+          {descriptionHtml && (
+            <div className="member-description about-text" dangerouslySetInnerHTML={{ __html: descriptionHtml }} />
+          )}
         </header>
         {children}
       </div>

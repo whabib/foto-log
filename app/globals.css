@@ -646,7 +646,6 @@ a {
 
 .group-entry-description {
   margin: 0 0 8px;
-  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
@@ -844,13 +843,47 @@ a {
   line-height: 0;
 }
 
-/* A group's Bluesky description, under its title. */
+/* A group's About Me (or bio), under its title. */
 .member-description {
   max-width: 40em;
   margin: 8px auto 0;
   font-size: 0.9375rem;
   line-height: 1.4;
-  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* An About Me or bio, from lib/about-text. */
+.about-text > :first-child {
+  margin-top: 0;
+}
+
+.about-text > :last-child {
+  margin-bottom: 0;
+}
+
+.about-text p,
+.about-text ul,
+.about-text ol,
+.about-text blockquote,
+.about-text pre {
+  margin: 0 0 0.6em;
+}
+
+.about-text ul,
+.about-text ol {
+  padding-left: 1.4em;
+}
+
+.about-text blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--m-rule);
+}
+
+.about-text pre {
+  overflow-x: auto;
+}
+
+.about-text a {
   overflow-wrap: anywhere;
 }
 
@@ -944,6 +977,74 @@ body:has(.member-theme) .account-menu li button:hover {
   margin: 0 0 8px;
   font-size: var(--m-text-lg);
   overflow-wrap: anywhere;
+}
+
+/* The name opens the About Me popup; it looks like the link it replaces. */
+.member-name .member-name-button {
+  color: var(--m-link);
+  font-weight: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.about-popup {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  padding: 20px;
+  border: 1px solid var(--m-rule);
+  border-radius: 12px;
+  background: var(--m-bg);
+  color: var(--m-fg);
+  font-size: 0.9375rem;
+  /* It sits inside the name's heading; don't take on its weight. */
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.about-popup::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.about-popup a {
+  color: var(--m-link);
+}
+
+.about-popup-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.about-popup-head h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.about-popup-label {
+  margin: 0 0 6px;
+  font-size: 0.8125rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+
+.about-popup .dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.about-popup .dialog-actions button {
+  font: inherit;
+  padding: 6px 14px;
+  border: 1px solid var(--m-rule);
+  border-radius: 8px;
+  background: none;
+  color: var(--m-fg);
+  cursor: pointer;
 }
 
 .about-me {
@@ -1521,6 +1622,7 @@ body:has(.member-theme) .account-menu li button:hover {
 }
 
 .settings-form input[type="text"],
+.settings-form textarea,
 .settings-form select {
   font: inherit;
   padding: 10px 12px;
@@ -1838,6 +1940,86 @@ body:has(.member-theme) .account-menu li button:hover {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* The Profile page's photo and About Me. */
+.profile-photo-preview {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.profile-photo-preview .avatar {
+  border-color: var(--border);
+}
+
+.profile-photo-preview .avatar-empty {
+  background-color: var(--border);
+}
+
+.square-cropper {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.square-cropper canvas {
+  border: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+}
+
+.square-cropper canvas:active {
+  cursor: grabbing;
+}
+
+.square-cropper canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.square-cropper-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 240px;
+}
+
+.square-cropper-zoom input {
+  flex: 1;
+}
+
+.about-me-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-form .about-me-modes label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+  font-weight: normal;
+}
+
+.about-me-bio,
+.about-me-preview {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.about-me-bio {
+  margin: 0 0 4px 24px;
+}
+
+.about-me-preview .label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .wallpaper-mode {
