@@ -17,7 +17,7 @@ import {
 import { type Actor, resolveActor } from "@/lib/identity";
 import { agentFor, PhotoError } from "@/lib/photos/server";
 import { photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
-import { fetchFromPds } from "@/lib/safe-fetch";
+import { fetchFromRepo } from "@/lib/repo-fetch";
 import { TtlCache } from "@/lib/ttl-cache";
 import { log } from "@/lib/log";
 
@@ -53,19 +53,25 @@ export async function friendCount(actor: Actor): Promise<number | null> {
  * Reads `actor`'s list, caching it once it's all read. If a page can't be
  * read, returns what was read before it, not complete and not cached.
  */
-async function readFriends(actor: Actor): Promise<{ friends: string[]; complete: boolean }> {
+async function readFriends(owner: Actor): Promise<{ friends: string[]; complete: boolean }> {
+  let actor = owner;
   const { jsonToLex } = await import("@atproto/lexicon");
   const friends: string[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
-    const url = new URL("/xrpc/com.atproto.repo.listRecords", actor.pds);
-    url.searchParams.set("repo", actor.did);
-    url.searchParams.set("collection", FRIEND_COLLECTION);
-    url.searchParams.set("limit", "100");
-    if (cursor) url.searchParams.set("cursor", cursor);
+    const url = (pds: URL) => {
+      const u = new URL("/xrpc/com.atproto.repo.listRecords", pds);
+      u.searchParams.set("repo", actor.did);
+      u.searchParams.set("collection", FRIEND_COLLECTION);
+      u.searchParams.set("limit", "100");
+      if (cursor) u.searchParams.set("cursor", cursor);
+      return u;
+    };
     let body: { cursor?: string; records?: { uri: string; value: unknown }[] };
     try {
-      const res = await fetchFromPds(url);
+      const fetched = await fetchFromRepo(actor, url);
+      const res = fetched.res;
+      actor = fetched.actor;
       if (!res.ok) {
         log.warn("Couldn't list friends", { did: actor.did, status: res.status });
         return { friends, complete: false };
@@ -98,13 +104,16 @@ export async function isOnList(viewerDid: string, did: string): Promise<boolean>
   const rkey = friendRecordKey(did);
   const viewer = rkey ? await resolveActor(viewerDid) : null;
   if (!rkey || !viewer) return false;
-  const url = new URL("/xrpc/com.atproto.repo.getRecord", viewer.pds);
-  url.searchParams.set("repo", viewer.did);
-  url.searchParams.set("collection", FRIEND_COLLECTION);
-  url.searchParams.set("rkey", rkey);
+  const url = (pds: URL) => {
+    const u = new URL("/xrpc/com.atproto.repo.getRecord", pds);
+    u.searchParams.set("repo", viewer.did);
+    u.searchParams.set("collection", FRIEND_COLLECTION);
+    u.searchParams.set("rkey", rkey);
+    return u;
+  };
   let onList: boolean;
   try {
-    const res = await fetchFromPds(url);
+    const { res } = await fetchFromRepo(viewer, url);
     if (res.ok) {
       const body = (await res.json()) as { value: unknown };
       const { jsonToLex } = await import("@atproto/lexicon");

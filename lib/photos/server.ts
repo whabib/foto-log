@@ -1,5 +1,6 @@
 import "server-only";
 import { Agent } from "@atproto/api";
+import type { OAuthSession } from "@atproto/oauth-client-node";
 import { isValidRecordKey } from "@atproto/syntax";
 import type { CurrentUser } from "@/lib/auth";
 import { baseUrl } from "@/lib/config";
@@ -8,7 +9,7 @@ import { primaryName } from "@/lib/fotolog-name-server";
 import { isBanned } from "@/lib/bans-server";
 import { claimGroupPost, forgetGroupPost, getGroup, membership, recordGroupPost, releaseGroupPost } from "@/lib/groups-server";
 import { getOAuthClient } from "@/lib/oauth/client";
-import { fetchFromPds } from "@/lib/safe-fetch";
+import { fetchFromRepo } from "@/lib/repo-fetch";
 import {
   assertValidPhotoRecord,
   buildPhotoRecord,
@@ -58,12 +59,37 @@ export type PhotoInput = {
 };
 
 export async function agentFor(did: string): Promise<Agent> {
+  let session: OAuthSession;
   try {
     const client = await getOAuthClient();
-    return new Agent(await client.restore(did));
+    session = await client.restore(did);
   } catch (err) {
     log.warn("Could not restore OAuth session", { did, err });
     throw new PhotoError("session_expired", "Your sign-in has expired. Please sign in again.");
+  }
+  if (await movedAway(did, session)) {
+    // Its tokens are for the old PDS, which no longer takes writes for the
+    // account. Signing in again goes to the new one.
+    log.info("Signed out a member whose account moved to another PDS", { did });
+    const { endAllSessions } = await import("@/lib/auth");
+    await endAllSessions(did).catch((err) => log.warn("Couldn't sign out a moved account", { did, err }));
+    throw new PhotoError("session_expired", "Your account moved to a new server. Please sign in again.");
+  }
+  return new Agent(session);
+}
+
+/**
+ * Whether `did` now lives on a different PDS from the one its stored
+ * session is for: it moved since signing in. Looks the DID up without the
+ * cache, so a move shows up straight away; writes are rare enough for that.
+ * If the lookup fails, assumes it hasn't moved.
+ */
+async function movedAway(did: string, session: { getTokenInfo(refresh: boolean): Promise<{ aud: string }> }): Promise<boolean> {
+  try {
+    const [{ aud }, actor] = await Promise.all([session.getTokenInfo(false), resolveActor(did, { fresh: true })]);
+    return actor !== null && new URL(aud).origin !== actor.pds.origin;
+  } catch {
+    return false;
   }
 }
 
@@ -409,13 +435,16 @@ export type StoredPhoto = { uri: string; cid: string; rkey: string; record: Phot
 
 /** Reads and validates a photo record straight from the owner's PDS. Null if missing or invalid. */
 export async function fetchPhoto(actor: Actor, rkey: string): Promise<StoredPhoto | null> {
-  const url = new URL("/xrpc/com.atproto.repo.getRecord", actor.pds);
-  url.searchParams.set("repo", actor.did);
-  url.searchParams.set("collection", PHOTO_COLLECTION);
-  url.searchParams.set("rkey", rkey);
+  const url = (pds: URL) => {
+    const u = new URL("/xrpc/com.atproto.repo.getRecord", pds);
+    u.searchParams.set("repo", actor.did);
+    u.searchParams.set("collection", PHOTO_COLLECTION);
+    u.searchParams.set("rkey", rkey);
+    return u;
+  };
   let body: { uri: string; cid: string; value: unknown };
   try {
-    const res = await fetchFromPds(url);
+    const { res } = await fetchFromRepo(actor, url);
     if (!res.ok) return null;
     body = await res.json();
   } catch (err) {
@@ -547,7 +576,7 @@ const MAX_LIST_PAGES = 5;
  * `limit` valid photos are found or the collection runs out.
  */
 export async function listPhotos(
-  actor: Actor,
+  owner: Actor,
   opts: { limit: number; before?: string; after?: string },
 ): Promise<StoredPhoto[]> {
   const { jsonToLex } = await import("@atproto/lexicon");
@@ -555,16 +584,22 @@ export async function listPhotos(
   // listRecords pages from the cursor: descending by key by default, or
   // ascending with reverse=true.
   let cursor = opts.after ?? opts.before;
+  let actor = owner;
   for (let page = 0; page < MAX_LIST_PAGES && photos.length < opts.limit; page++) {
-    const url = new URL("/xrpc/com.atproto.repo.listRecords", actor.pds);
-    url.searchParams.set("repo", actor.did);
-    url.searchParams.set("collection", PHOTO_COLLECTION);
-    url.searchParams.set("limit", String(opts.limit - photos.length));
-    if (cursor) url.searchParams.set("cursor", cursor);
-    if (opts.after) url.searchParams.set("reverse", "true");
+    const url = (pds: URL) => {
+      const u = new URL("/xrpc/com.atproto.repo.listRecords", pds);
+      u.searchParams.set("repo", actor.did);
+      u.searchParams.set("collection", PHOTO_COLLECTION);
+      u.searchParams.set("limit", String(opts.limit - photos.length));
+      if (cursor) u.searchParams.set("cursor", cursor);
+      if (opts.after) u.searchParams.set("reverse", "true");
+      return u;
+    };
     let body: { cursor?: string; records?: { uri: string; cid: string; value: unknown }[] };
     try {
-      const res = await fetchFromPds(url);
+      const fetched = await fetchFromRepo(actor, url);
+      const res = fetched.res;
+      actor = fetched.actor;
       if (!res.ok) break;
       body = await res.json();
     } catch (err) {
@@ -595,19 +630,25 @@ export async function listPhotos(
  * Returns true if it reached the end, false if it stopped at `maxPages`.
  */
 export async function scanPhotos(
-  actor: Actor,
+  owner: Actor,
   maxPages: number,
   onPage: (photos: StoredPhoto[]) => Promise<void>,
 ): Promise<boolean> {
   const { jsonToLex } = await import("@atproto/lexicon");
   let cursor: string | undefined;
+  let actor = owner;
   for (let page = 0; page < maxPages; page++) {
-    const url = new URL("/xrpc/com.atproto.repo.listRecords", actor.pds);
-    url.searchParams.set("repo", actor.did);
-    url.searchParams.set("collection", PHOTO_COLLECTION);
-    url.searchParams.set("limit", "100");
-    if (cursor) url.searchParams.set("cursor", cursor);
-    const res = await fetchFromPds(url);
+    const url = (pds: URL) => {
+      const u = new URL("/xrpc/com.atproto.repo.listRecords", pds);
+      u.searchParams.set("repo", actor.did);
+      u.searchParams.set("collection", PHOTO_COLLECTION);
+      u.searchParams.set("limit", "100");
+      if (cursor) u.searchParams.set("cursor", cursor);
+      return u;
+    };
+    const fetched = await fetchFromRepo(actor, url);
+    const res = fetched.res;
+    actor = fetched.actor;
     if (!res.ok) throw new Error(`listRecords failed with ${res.status}`);
     const body = (await res.json()) as { cursor?: string; records?: { uri: string; cid: string; value: unknown }[] };
     const records = body.records ?? [];

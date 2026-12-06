@@ -48,6 +48,9 @@ vi.mock("@/lib/pds-handles-server", () => ({ FOTO_LOG_PDS_URL: "https://pds.foto
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, set: vi.fn(), delete: vi.fn() }) }));
 const postToPds = vi.fn();
 vi.mock("@/lib/safe-fetch", () => ({ postToPds: (u: URL, b: unknown, h: unknown) => postToPds(u, b, h) }));
+const ON_OUR_PDS = { did: "did:plc:newbie", handle: "newbie.foto-log.com", pds: new URL("https://pds.foto-log.com") };
+const resolveActor = vi.fn<(did: string, opts: unknown) => Promise<unknown>>(async () => ON_OUR_PDS);
+vi.mock("@/lib/identity", () => ({ resolveActor: (d: string, o: unknown) => resolveActor(d, o) }));
 const deleteUnconfirmedAccount = vi.fn();
 const accountEmailConfirmed = vi.fn();
 vi.mock("@/lib/signup-server", () => ({
@@ -89,6 +92,7 @@ beforeEach(() => {
   postToPds.mockReset();
   deleteUnconfirmedAccount.mockReset();
   accountEmailConfirmed.mockReset();
+  resolveActor.mockClear();
   accountEmailConfirmed.mockResolvedValue(null);
 });
 
@@ -209,6 +213,20 @@ describe("needsEmailConfirmation", () => {
 
   it("still holds it back when the PDS can't be asked", async () => {
     postToPds.mockResolvedValue(json({ error: "ExpiredToken" }, 400));
+    expect(await needsEmailConfirmation(DID)).toBe(true);
+  });
+
+  it("lets through a sign-up that moved to another PDS, without asking ours", async () => {
+    resolveActor.mockResolvedValueOnce({ ...ON_OUR_PDS, pds: new URL("https://pds.example.com") });
+    expect(await needsEmailConfirmation(DID)).toBe(false);
+    expect(resolveActor).toHaveBeenCalledWith(DID, { fresh: true });
+    expect(accountEmailConfirmed).not.toHaveBeenCalled();
+    expect(postToPds).not.toHaveBeenCalled();
+  });
+
+  it("still holds it back when its PDS can't be looked up", async () => {
+    resolveActor.mockResolvedValueOnce(null);
+    pds(false);
     expect(await needsEmailConfirmation(DID)).toBe(true);
   });
 });

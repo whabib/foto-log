@@ -2,6 +2,7 @@ import { bytesMatchCid, MAX_BLOB_BYTES, parseBlobParams, sniffImageType } from "
 import { canServeBlobsOf } from "@/lib/blob-proxy-server";
 import { resolveActor } from "@/lib/identity";
 import { log } from "@/lib/log";
+import { fetchFromRepo } from "@/lib/repo-fetch";
 import { fetchBlobFromPds } from "@/lib/safe-fetch";
 
 export const dynamic = "force-dynamic";
@@ -43,13 +44,16 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/blob/[did]/
     const actor = await resolveActor(did);
     if (!actor) return refuse(502, "unresolved");
 
-    const url = new URL("/xrpc/com.atproto.sync.getBlob", actor.pds);
-    url.searchParams.set("did", did);
-    url.searchParams.set("cid", cidText);
+    const url = (pds: URL) => {
+      const u = new URL("/xrpc/com.atproto.sync.getBlob", pds);
+      u.searchParams.set("did", did);
+      u.searchParams.set("cid", cidText);
+      return u;
+    };
     let res: Response;
     let bytes: Uint8Array<ArrayBuffer>;
     try {
-      res = await fetchBlobFromPds(url);
+      ({ res } = await fetchFromRepo(actor, url, fetchBlobFromPds));
       if (res.status === 400 || res.status === 404) {
         await res.body?.cancel();
         return refuse(404, "pds_not_found", { pdsStatus: res.status });

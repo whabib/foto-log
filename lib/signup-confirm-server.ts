@@ -6,6 +6,7 @@ import { decrypt, encrypt, sign, unsign } from "@/lib/crypto";
 import { getDb, withLock } from "@/lib/db";
 import { pdsSignup } from "@/lib/db/schema";
 import { log } from "@/lib/log";
+import { resolveActor } from "@/lib/identity";
 import { FOTO_LOG_PDS_URL } from "@/lib/pds-handles-server";
 import { postToPds } from "@/lib/safe-fetch";
 import { emailError, normalizeConfirmationCode, resendWait, UNCONFIRMED_DAYS, unconfirmedDeadline } from "@/lib/signup";
@@ -287,6 +288,9 @@ export async function changeSignupEmail(did: string, typed: string): Promise<Con
 export async function needsEmailConfirmation(did: string): Promise<boolean> {
   const row = await signupRow(did);
   if (!row || row.emailConfirmedAt) return false;
+  // An account that has moved to another PDS is that PDS's to vouch for;
+  // ours can no longer tell, and would hold it back for good.
+  if (await movedOffFotoLogPds(did)) return false;
   let confirmed = await accountEmailConfirmed(did).catch(() => null);
   if (confirmed === true) {
     await markConfirmedLocked(did);
@@ -303,6 +307,12 @@ export async function needsEmailConfirmation(did: string): Promise<boolean> {
     if (!(err instanceof NoSessionError)) log.warn("Couldn't check a new account's email", { did, err });
   }
   return true;
+}
+
+/** Whether `did` now lives on a PDS other than pds.foto-log.com. False if that can't be told. */
+async function movedOffFotoLogPds(did: string): Promise<boolean> {
+  const actor = await resolveActor(did, { fresh: true });
+  return actor !== null && actor.pds.origin !== FOTO_LOG_PDS_URL;
 }
 
 export type UnconfirmedSignup = { did: string; handle: string; email: string | null; createdAt: Date; deadline: Date };
