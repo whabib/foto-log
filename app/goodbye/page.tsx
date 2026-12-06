@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { isClosed } from "@/lib/account-delete-server";
 import { resolveActor } from "@/lib/identity";
 import { asPdsDeleteFailure, pdsDeleteFailureMessage } from "@/lib/pds-account-delete";
 import { pendingPdsDeleteDid } from "@/lib/pds-account-delete-server";
@@ -25,7 +26,8 @@ export default async function GoodbyePage({ searchParams }: PageProps<"/goodbye"
     );
   }
   const pending = account === "failed" ? await pendingPdsDeleteDid() : null;
-  if (pending) {
+  // Signing in again reopens the foto-log; then only Settings → Delete can delete the account.
+  if (pending && (await isClosed(pending))) {
     const failure = asPdsDeleteFailure(reason) ?? "other";
     const handle = (await resolveActor(pending).catch(() => null))?.handle ?? null;
     return (

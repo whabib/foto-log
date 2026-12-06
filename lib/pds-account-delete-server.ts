@@ -65,6 +65,9 @@ async function withPasswordSession(
   }
   try {
     return await fn(session.accessJwt);
+  } catch (err) {
+    log.warn("Couldn't reach the PDS with a password session", { did, err });
+    return { ok: false, failure: "other" };
   } finally {
     await postToPds(new URL("/xrpc/com.atproto.server.deleteSession", FOTO_LOG_PDS_URL), undefined, {
       authorization: `Bearer ${session.refreshJwt}`,

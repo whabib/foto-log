@@ -7,6 +7,7 @@ import {
   deleteFotologRecords,
   forgetMember,
   forgetTokens,
+  isClosed,
   releaseHeldName,
 } from "@/lib/account-delete-server";
 import { isBuiltInAdminStrict } from "@/lib/admin-server";
@@ -121,17 +122,34 @@ export async function deleteAccountAction(_prev: DeleteState, form: FormData): P
   redirect(deleteRecords ? "/goodbye" : "/goodbye?kept=1");
 }
 
+/**
+ * The account /goodbye may still delete: the one this browser deleted the
+ * foto-log of, as long as that foto-log is still closed. Signing in again
+ * reopens it (a new member row, sessions, maybe the Fotolog name back), so
+ * deleting only the account then would leave all that behind: the member
+ * has to go through Settings → Delete again.
+ */
+async function pendingRetryDid(): Promise<string | { message: string }> {
+  const did = await pendingPdsDeleteDid();
+  if (!did) return { message: "This page has expired. Sign in to Bluesky or another app to delete the account." };
+  if (!(await isClosed(did))) {
+    await forgetPendingPdsDelete();
+    return { message: "You've signed in to Fotolog again since. To delete your account, go to Settings → Delete." };
+  }
+  return did;
+}
+
 /** /goodbye's "Email me a new code", after the foto-log was deleted but the account wasn't. */
 export async function retryPdsDeleteCodeAction(_prev: CodeState, form: FormData): Promise<CodeState> {
-  const did = await pendingPdsDeleteDid();
-  if (!did) return { status: "error", message: "This page has expired. Sign in to Bluesky or another app to delete the account." };
+  const did = await pendingRetryDid();
+  if (typeof did !== "string") return { status: "error", message: did.message };
   return requestCodeFor(did, form);
 }
 
 /** /goodbye's second try at deleting the pds.foto-log.com account, for the browser that deleted its foto-log. */
 export async function retryPdsDeleteAction(_prev: DeleteState, form: FormData): Promise<DeleteState> {
-  const did = await pendingPdsDeleteDid();
-  if (!did) return { status: "error", message: "This page has expired. Sign in to Bluesky or another app to delete the account." };
+  const did = await pendingRetryDid();
+  if (typeof did !== "string") return { status: "error", message: did.message };
   const password = String(form.get("password") ?? "");
   const code = normalizeConfirmationCode(String(form.get("code") ?? ""));
   if (!password) return { status: "error", message: "Enter your password." };

@@ -72,6 +72,16 @@ describe("requestPdsAccountDeleteCode", () => {
     expect(calls()).toContain("com.atproto.server.deleteSession");
   });
 
+  it("is a failure, and ends the session, when the code request can't reach the PDS", async () => {
+    postToPds.mockImplementation(async (url: URL) => {
+      if (url.pathname.endsWith("createSession")) return json(200, { did, accessJwt: "a", refreshJwt: "r" });
+      if (url.pathname.endsWith("requestAccountDelete")) throw new Error("down");
+      return new Response(null, { status: 200 });
+    });
+    expect(await requestPdsAccountDeleteCode(did, "pw")).toEqual({ ok: false, failure: "other" });
+    expect(calls()).toContain("com.atproto.server.deleteSession");
+  });
+
   it("refuses a session for another account", async () => {
     postToPds.mockResolvedValueOnce(json(200, { did: "did:plc:bob", accessJwt: "a", refreshJwt: "r" }));
     expect(await requestPdsAccountDeleteCode(did, "pw")).toEqual({ ok: false, failure: "other" });
