@@ -27,12 +27,27 @@ describe("fetchFromRepo", () => {
     expect(resolveActor).not.toHaveBeenCalled();
   });
 
-  it("leaves other 400s, like RecordNotFound, alone", async () => {
-    fetcher.mockResolvedValueOnce(json({ error: "RecordNotFound" }, 400));
+  it("leaves other 400s alone", async () => {
+    fetcher.mockResolvedValueOnce(json({ error: "InvalidSwap" }, 400));
     const { res } = await fetchFromRepo(OLD, url, fetcher);
     expect(res.status).toBe(400);
     expect(resolveActor).not.toHaveBeenCalled();
   });
+
+  it.each(["InvalidRequest", "RecordNotFound"])(
+    "on %s, looks the account up again at most once per ten minutes",
+    async (error) => {
+      const actor = { ...OLD, did: `did:plc:${error.toLowerCase()}` };
+      fetcher.mockImplementation(async (u) => (u.origin === OLD.pds.origin ? json({ error }, 400) : json({ value: 3 })));
+      resolveActor.mockResolvedValue({ ...NEW, did: actor.did });
+      const first = await fetchFromRepo(actor, url, fetcher);
+      expect(await first.res.json()).toEqual({ value: 3 });
+      expect(first.actor.pds.origin).toBe("https://pds.example.com");
+      const second = await fetchFromRepo(actor, url, fetcher);
+      expect(second.res.status).toBe(400);
+      expect(resolveActor).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each(["AccountDeactivated", "RepoDeactivated", "RepoNotFound"])(
     "follows a member who moved when the old PDS says %s",

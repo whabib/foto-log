@@ -69,10 +69,10 @@ export async function agentFor(did: string): Promise<Agent> {
   }
   if (await movedAway(did, session)) {
     // Its tokens are for the old PDS, which no longer takes writes for the
-    // account. Signing in again goes to the new one.
-    log.info("Signed out a member whose account moved to another PDS", { did });
-    const { endAllSessions } = await import("@/lib/auth");
-    await endAllSessions(did).catch((err) => log.warn("Couldn't sign out a moved account", { did, err }));
+    // account. Signing in again goes to the new one and replaces them. No
+    // sessions are ended here: another browser may already have signed in
+    // again, and its new tokens are stored under the same DID.
+    log.info("A member's account moved to another PDS since they signed in", { did });
     throw new PhotoError("session_expired", "Your account moved to a new server. Please sign in again.");
   }
   return new Agent(session);
