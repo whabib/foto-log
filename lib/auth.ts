@@ -50,7 +50,7 @@ export async function lookupHandle(session: OAuthSession): Promise<string | null
 const accountLock = (did: string) => `account:${did}`;
 
 /** The most accounts one browser can be signed in to at once. */
-export const MAX_ACCOUNTS = 5;
+export const MAX_ACCOUNTS = 10;
 
 // Identifies this browser, so the accounts signed in on it can be listed and switched between.
 const BROWSER_COOKIE = isProduction ? "__Host-fotolog_browser" : "fotolog_browser";
