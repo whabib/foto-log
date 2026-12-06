@@ -255,6 +255,17 @@ Handles on this PDS (`name.foto-log.com`) and Fotolog names (foto-log.com/@name)
 
 The PDS doesn't email new accounts on its own. The confirmation email goes out when an app asks for it: foto-log asks right after sign-up (see [Email confirmation](#email-confirmation)), and in Bluesky it's Settings → Account → Verify email.
 
+### Deleting an account
+
+Issue #121. A member whose account is on pds.foto-log.com (their DID document's PDS) can delete the account itself from Settings → Delete, not only their foto-log (`lib/pds-account-delete-server.ts`). Accounts on Bluesky or other PDSes see no change.
+
+- **The PDS's own flow, no admin rights:** `com.atproto.server.requestAccountDelete` emails a code (like `ABCDE-12345`, 15 minutes, newest only) to the account's address, then `com.atproto.server.deleteAccount` takes the DID, the password and the code.
+- **Why the password:** the PDS refuses `requestAccountDelete` to every OAuth session ("OAuth credentials are not supported for this endpoint"), whatever its scope, so no scope foto-log could ask for would cover it. Instead the person types their password; foto-log makes a short session with `createSession`, asks for the code with it, and ends it with `deleteSession`. `deleteAccount` needs the password anyway. Passwords are never stored or logged. An account with email two-factor sign-in can't make that session, and is told to turn it off first.
+- **Order:** foto-log checks the password (another short session), then runs the usual delete with the repository records always included (records, member row, sessions, tokens), then calls `deleteAccount`. The code can't be checked without using it up. If `deleteAccount` fails (wrong or expired code, PDS down), the foto-log is already gone: /goodbye says the account wasn't deleted and why, and a signed cookie (`fotolog_pds_delete`, one day) lets that browser ask for a new code and try again without signing in.
+- **Fotolog name:** usually held for 90 days. Once the account is deleted, the hold is released (`releaseHeldName`): the DID can't come back to reclaim it, and the PDS frees `name.foto-log.com`, whose next owner would otherwise be kept out by the hold. If the PDS step fails, the hold stays.
+- **What the PDS removes:** the account, its repository and handle, and an `#account` event (deleted) to the relay, so the handle no longer resolves and it can't sign in anywhere. Its blobs go too: with the disk blob store, the PDS deletes the account's folder under `/pds/blocks`, so its objects in `gs://foto-log-pds-blobs` go into the bucket's 7-day soft delete (see [Images in Cloud Storage](#images-in-cloud-storage)). The `pds_signup` row stays, so the day's sign-up count is unchanged.
+- **Keeping photos:** the page suggests moving to another PDS first (FAQ, "Can I move my account?") and then deleting only the foto-log.
+
 ### "Invalid handle" on new accounts
 
 Before the wildcard certificate (2026-11-30), each handle got its certificate on demand on the first HTTPS request, which was after Bluesky's AppView checked it, so new accounts showed as "invalid handle" (this happened to `flog.foto-log.com`). The wildcard certificate is there before an account exists, so this shouldn't happen any more. If a handle still shows as invalid, re-save the same handle to send a fresh identity event through the relay:

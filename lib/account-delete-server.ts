@@ -134,6 +134,17 @@ export async function reopenAccount(did: string): Promise<void> {
   });
 }
 
+/**
+ * Ends the hold on `did`'s Fotolog name, once their pds.foto-log.com
+ * account is deleted: the DID can't sign in again to reclaim it, and the
+ * PDS frees `name.foto-log.com` for someone else, who would otherwise be
+ * kept out by the hold. Their pages stay hidden.
+ */
+export async function releaseHeldName(did: string): Promise<void> {
+  const db = await getDb();
+  await db.update(closedMember).set({ fotologName: null }).where(eq(closedMember.did, did));
+}
+
 /** Drops `did`'s stored OAuth tokens, in case revoking them didn't. */
 export async function forgetTokens(did: string): Promise<void> {
   const db = await getDb();
