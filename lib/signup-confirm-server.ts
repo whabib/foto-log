@@ -9,7 +9,7 @@ import { log } from "@/lib/log";
 import { FOTO_LOG_PDS_URL } from "@/lib/pds-handles-server";
 import { postToPds } from "@/lib/safe-fetch";
 import { emailError, normalizeConfirmationCode, resendWait, UNCONFIRMED_DAYS, unconfirmedDeadline } from "@/lib/signup";
-import { deleteUnconfirmedAccount } from "@/lib/signup-server";
+import { accountEmailConfirmed, deleteUnconfirmedAccount } from "@/lib/signup-server";
 
 /*
  * Email confirmation for accounts made at foto-log.com/signup (issue #123).
@@ -85,6 +85,9 @@ export async function pendingSignup(did: string): Promise<PendingSignup | null> 
   };
 }
 
+const sessionLock = (did: string) => `pds-signup-session:${did}`;
+
+/** Records that `did`'s email is confirmed and drops its stored session. Call only while holding sessionLock(did). */
 async function markConfirmed(did: string): Promise<void> {
   const db = await getDb();
   await db
@@ -94,9 +97,14 @@ async function markConfirmed(did: string): Promise<void> {
   log.info("Email confirmed for a new account", { did });
 }
 
+/** markConfirmed, taking the account's lock, so no refresh can store a token after the cleanup. */
+async function markConfirmedLocked(did: string): Promise<void> {
+  await withLock(sessionLock(did), () => markConfirmed(did));
+}
+
 class NoSessionError extends Error {}
 
-type AccountInfo = { email: string | null; emailConfirmed: boolean };
+type AccountInfo = { email: string | null; emailConfirmed: boolean; confirmationSentAt: Date | null };
 
 /**
  * Runs `fn` with a fresh access token for `did`'s unconfirmed account,
@@ -104,7 +112,7 @@ type AccountInfo = { email: string | null; emailConfirmed: boolean };
  * account, since each refresh replaces the token.
  */
 async function withAccountSession<T>(did: string, fn: (accessJwt: string, info: AccountInfo) => Promise<T>): Promise<T> {
-  return withLock(`pds-signup-session:${did}`, async () => {
+  return withLock(sessionLock(did), async () => {
     const row = await signupRow(did);
     if (!row?.session) throw new NoSessionError("No stored session");
     const context = `pds-signup:${did}`;
@@ -127,6 +135,7 @@ async function withAccountSession<T>(did: string, fn: (accessJwt: string, info: 
     return fn(data.accessJwt, {
       email: typeof data.email === "string" ? data.email : null,
       emailConfirmed: data.emailConfirmed === true,
+      confirmationSentAt: row.confirmationSentAt,
     });
   });
 }
@@ -190,6 +199,9 @@ export async function resendConfirmation(did: string): Promise<ConfirmResult> {
         await markConfirmed(did);
         return { ok: false, message: "That account's email is already confirmed." };
       }
+      // Again under the lock, so overlapping requests can't both send.
+      const again = resendWait(info.confirmationSentAt);
+      if (again > 0) return { ok: false, message: waitMessage(again) };
       return requestCode(did, accessJwt);
     });
   } catch (err) {
@@ -244,6 +256,8 @@ export async function changeSignupEmail(did: string, typed: string): Promise<Con
         await markConfirmed(did);
         return { ok: false, message: "This account's email is already confirmed." };
       }
+      const again = resendWait(info.confirmationSentAt);
+      if (again > 0) return { ok: false, message: waitMessage(again) };
       // While the email is unconfirmed, the PDS changes it without a code.
       const r = await pdsPost("/xrpc/com.atproto.server.updateEmail", accessJwt, { email });
       if (!r.ok) {
@@ -264,18 +278,27 @@ export async function changeSignupEmail(did: string, typed: string): Promise<Con
 /**
  * Whether `did` is a foto-log.com sign-up whose email isn't confirmed yet,
  * which keeps it out of foto-log. Checks with the PDS first, in case the
- * email was confirmed elsewhere (such as the Bluesky app). Accounts made
- * before email confirmation existed, or not through /signup, aren't held.
+ * email was confirmed elsewhere (such as the Bluesky app): through the
+ * invite service, which doesn't need the stored session (a password reset
+ * revokes it), then with the stored session. If neither can tell, the
+ * account stays held. Accounts made before email confirmation existed, or
+ * not through /signup, aren't held.
  */
 export async function needsEmailConfirmation(did: string): Promise<boolean> {
   const row = await signupRow(did);
   if (!row || row.emailConfirmedAt) return false;
+  let confirmed = await accountEmailConfirmed(did).catch(() => null);
+  if (confirmed === true) {
+    await markConfirmedLocked(did);
+    return false;
+  }
+  if (confirmed === false) return true;
   try {
-    const confirmed = await withAccountSession(did, async (_jwt, info) => info.emailConfirmed);
-    if (confirmed) {
-      await markConfirmed(did);
-      return false;
-    }
+    confirmed = await withAccountSession(did, async (_jwt, info) => {
+      if (info.emailConfirmed) await markConfirmed(did);
+      return info.emailConfirmed;
+    });
+    if (confirmed) return false;
   } catch (err) {
     if (!(err instanceof NoSessionError)) log.warn("Couldn't check a new account's email", { did, err });
   }
@@ -317,7 +340,7 @@ export async function expireUnconfirmedSignups(now = new Date()): Promise<{ dele
       log.info("Deleted an account that never confirmed its email", { did, handle, outcome });
       result.deleted++;
     } else if (outcome === "confirmed") {
-      await markConfirmed(did);
+      await markConfirmedLocked(did);
       result.confirmed++;
     } else {
       result.failed++;

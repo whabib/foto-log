@@ -139,6 +139,7 @@ export async function checkSignupHandle(input: string): Promise<HandleCheck> {
  */
 const INVITE_SERVICE_URL = "http://10.128.0.2:3001/_foto-log/invite";
 const DELETE_PATH = "/_foto-log/delete-unconfirmed";
+const STATUS_PATH = "/_foto-log/account-status";
 
 function inviteKey(): string | null {
   return process.env.PDS_INVITE_KEY?.trim() || null;
@@ -209,11 +210,26 @@ export async function deleteUnconfirmedAccount(did: string): Promise<DeleteUncon
   if (!key) return "failed";
   const r = await callInviteService(key, DELETE_PATH, { did });
   if (r.ok) return "deleted";
-  if (r.data.error === "NotFound") return "gone";
+  // Only the service's own answer counts: a plain NotFound may be an older service without this path.
+  if (r.data.error === "AccountNotFound") return "gone";
   if (r.data.error === "Confirmed") return "confirmed";
   if (r.data.error === "TooNew") return "too-new";
   log.error("The invite service didn't delete an unconfirmed account", { did, status: r.status, error: r.data.error ?? null });
   return "failed";
+}
+
+/**
+ * Whether the PDS says `did`'s email is confirmed, asked through the invite
+ * service (so it doesn't depend on the account's stored session), or null
+ * if that can't be told.
+ */
+export async function accountEmailConfirmed(did: string): Promise<boolean | null> {
+  const key = inviteKey();
+  if (!key) return null;
+  const r = await callInviteService(key, STATUS_PATH, { did });
+  if (r.ok && typeof r.data.emailConfirmed === "boolean") return r.data.emailConfirmed;
+  log.warn("The invite service didn't report an account's status", { did, status: r.status, error: r.data.error ?? null });
+  return null;
 }
 
 export type CreateAccountResult =

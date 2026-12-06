@@ -49,7 +49,7 @@ vi.mock("@/lib/pds-handles-server", () => ({
 }));
 vi.mock("@/lib/safe-fetch", () => ({ postToPds: (u: URL, b: unknown, h: unknown) => postToPds(u, b, h) }));
 
-const { checkSignupHandle, createPdsAccount, deleteUnconfirmedAccount } = await import("./signup-server");
+const { accountEmailConfirmed, checkSignupHandle, createPdsAccount, deleteUnconfirmedAccount } = await import("./signup-server");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 /** The invite service (global fetch). */
@@ -180,8 +180,11 @@ describe("deleteUnconfirmedAccount", () => {
   });
 
   it("reports what the service found instead of deleting", async () => {
-    inviteFetch.mockImplementationOnce(async () => json({ error: "NotFound" }, 404));
+    inviteFetch.mockImplementationOnce(async () => json({ error: "AccountNotFound" }, 404));
     expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("gone");
+    // An older service without the path: not proof the account is gone.
+    inviteFetch.mockImplementationOnce(async () => json({ error: "NotFound" }, 404));
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("failed");
     inviteFetch.mockImplementationOnce(async () => json({ error: "Confirmed" }, 409));
     expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("confirmed");
     inviteFetch.mockImplementationOnce(async () => json({ error: "TooNew" }, 409));
@@ -190,5 +193,21 @@ describe("deleteUnconfirmedAccount", () => {
     expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("failed");
     delete process.env.PDS_INVITE_KEY;
     expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("failed");
+  });
+});
+
+describe("accountEmailConfirmed", () => {
+  it("asks the invite service, and says when it can't tell", async () => {
+    inviteFetch.mockImplementationOnce(async () => json({ emailConfirmed: true }));
+    expect(await accountEmailConfirmed("did:plc:newbie")).toBe(true);
+    const [url, init] = inviteFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://10.128.0.2:3001/_foto-log/account-status");
+    expect(JSON.parse(init.body as string)).toMatchObject({ did: "did:plc:newbie" });
+    inviteFetch.mockImplementationOnce(async () => json({ emailConfirmed: false }));
+    expect(await accountEmailConfirmed("did:plc:newbie")).toBe(false);
+    inviteFetch.mockImplementationOnce(async () => json({ error: "NotFound" }, 404));
+    expect(await accountEmailConfirmed("did:plc:newbie")).toBeNull();
+    delete process.env.PDS_INVITE_KEY;
+    expect(await accountEmailConfirmed("did:plc:newbie")).toBeNull();
   });
 });

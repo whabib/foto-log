@@ -49,7 +49,11 @@ vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, s
 const postToPds = vi.fn();
 vi.mock("@/lib/safe-fetch", () => ({ postToPds: (u: URL, b: unknown, h: unknown) => postToPds(u, b, h) }));
 const deleteUnconfirmedAccount = vi.fn();
-vi.mock("@/lib/signup-server", () => ({ deleteUnconfirmedAccount: (d: string) => deleteUnconfirmedAccount(d) }));
+const accountEmailConfirmed = vi.fn();
+vi.mock("@/lib/signup-server", () => ({
+  deleteUnconfirmedAccount: (d: string) => deleteUnconfirmedAccount(d),
+  accountEmailConfirmed: (d: string) => accountEmailConfirmed(d),
+}));
 
 const { changeSignupEmail, confirmSignupEmail, expireUnconfirmedSignups, needsEmailConfirmation, resendConfirmation } =
   await import("./signup-confirm-server");
@@ -84,6 +88,8 @@ beforeEach(() => {
   deletes = 0;
   postToPds.mockReset();
   deleteUnconfirmedAccount.mockReset();
+  accountEmailConfirmed.mockReset();
+  accountEmailConfirmed.mockResolvedValue(null);
 });
 
 describe("confirmSignupEmail", () => {
@@ -137,6 +143,19 @@ describe("resendConfirmation", () => {
     expect(postToPds).not.toHaveBeenCalled();
   });
 
+  it("checks the wait again once it holds the account's lock", async () => {
+    // Another request sends a code while this one waits for the lock.
+    postToPds.mockImplementation(async (url: URL) => {
+      if (url.pathname.endsWith("refreshSession")) {
+        if (row) row.confirmationSentAt = new Date();
+        return json({ accessJwt: "access", refreshJwt: "refresh-2", email: "newbie@example.com", emailConfirmed: false });
+      }
+      return new Response(null, { status: 200 });
+    });
+    expect(await resendConfirmation(DID)).toEqual({ ok: false, message: expect.stringContaining("wait") });
+    expect(called("requestEmailConfirmation")).toHaveLength(0);
+  });
+
   it("passes on the PDS's own limit", async () => {
     pds(false, { requestEmailConfirmation: () => json({ error: "RateLimitExceeded" }, 429) });
     expect(await resendConfirmation(DID)).toEqual({ ok: false, message: expect.stringContaining("an hour") });
@@ -168,6 +187,15 @@ describe("needsEmailConfirmation", () => {
   it("holds back an unconfirmed sign-up", async () => {
     pds(false);
     expect(await needsEmailConfirmation(DID)).toBe(true);
+  });
+
+  it("asks the invite service first, without the stored session", async () => {
+    accountEmailConfirmed.mockResolvedValueOnce(false);
+    expect(await needsEmailConfirmation(DID)).toBe(true);
+    accountEmailConfirmed.mockResolvedValueOnce(true);
+    expect(await needsEmailConfirmation(DID)).toBe(false);
+    expect(row).toMatchObject({ emailConfirmedAt: expect.any(Date), session: null });
+    expect(postToPds).not.toHaveBeenCalled();
   });
 
   it("lets through confirmed accounts, ones confirmed elsewhere, and ones not made through /signup", async () => {

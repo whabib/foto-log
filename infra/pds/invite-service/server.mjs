@@ -7,6 +7,9 @@
 // - POST /_foto-log/delete-unconfirmed with { did } deletes an account that
 //   never confirmed its email, and only such an account: the PDS must say its
 //   email is unconfirmed and that it was made at least UNCONFIRMED_DAYS ago.
+// - POST /_foto-log/account-status with { did } answers { emailConfirmed },
+//   from the PDS's own record, so foto-log can check an account without
+//   holding its session.
 // A request must be signed with the shared key in pds-invite-key
 // (HMAC-SHA256 over "<timestamp>.<body>"), be at most 5 minutes old, and
 // carry a nonce that hasn't been seen. The admin password comes from pds.env.
@@ -23,6 +26,7 @@ import { pathToFileURL } from "node:url";
 
 export const PATH = "/_foto-log/invite";
 export const DELETE_PATH = "/_foto-log/delete-unconfirmed";
+export const STATUS_PATH = "/_foto-log/account-status";
 const DID = /^did:(plc:[a-z2-7]{24}|web:[a-z0-9.-]{1,253})$/;
 const MAX_BODY = 1024;
 const MAX_SKEW_MS = 5 * 60_000;
@@ -77,7 +81,7 @@ export function inviteHandler(opts) {
   };
 
   return (req, res) => {
-    if (req.url !== PATH && req.url !== DELETE_PATH) return send(res, 404, { error: "NotFound" });
+    if (req.url !== PATH && req.url !== DELETE_PATH && req.url !== STATUS_PATH) return send(res, 404, { error: "NotFound" });
     if (req.method !== "POST") return send(res, 405, { error: "MethodNotAllowed" });
 
     const chunks = [];
@@ -116,6 +120,7 @@ export function inviteHandler(opts) {
       nonces.set(nonce, t);
 
       if (req.url === DELETE_PATH) return deleteUnconfirmed(res, fields.did, t);
+      if (req.url === STATUS_PATH) return accountStatus(res, fields.did);
 
       while (minted.length && t - minted[0] > DAY) minted.shift();
       const lastHour = minted.filter((at) => t - at <= HOUR).length;
@@ -160,25 +165,50 @@ export function inviteHandler(opts) {
     });
   };
 
+  /** The PDS's record of `did`: { account }, or { missing: true }, or null if the PDS failed. */
+  async function accountInfo(did) {
+    const info = await fetchFn(new URL(`/xrpc/com.atproto.admin.getAccountInfo?did=${encodeURIComponent(did)}`, pdsUrl), {
+      headers: { authorization: adminAuth() },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const account = await info.json().catch(() => ({}));
+    if (info.ok) return { account };
+    if (account.error === "NotFound") return { missing: true };
+    log("The PDS didn't describe an account", { severity: "ERROR", did, status: info.status, error: account.error ?? null });
+    return null;
+  }
+
+  async function accountStatus(res, did) {
+    if (typeof did !== "string" || !DID.test(did)) return send(res, 400, { error: "BadDid" });
+    try {
+      const found = await accountInfo(did);
+      if (!found) return send(res, 502, { error: "PdsError" });
+      // A distinct error from an unknown path's NotFound, so an older service can't look like a missing account.
+      if (found.missing) return send(res, 404, { error: "AccountNotFound" });
+      send(res, 200, { emailConfirmed: Boolean(found.account.emailConfirmedAt) });
+    } catch (err) {
+      log("Couldn't reach the PDS", { severity: "ERROR", error: String(err) });
+      send(res, 502, { error: "PdsError" });
+    }
+  }
+
   async function deleteUnconfirmed(res, did, t) {
     if (typeof did !== "string" || !DID.test(did)) return send(res, 400, { error: "BadDid" });
-    while (deleted.length && t - deleted[0] > DAY) deleted.shift();
-    if (deleted.length >= deletesPerDay) {
+    const full = () => {
+      while (deleted.length && t - deleted[0] > DAY) deleted.shift();
+      return deleted.length >= deletesPerDay;
+    };
+    const refuseFull = () => {
       log("Delete limit reached", { severity: "WARNING", lastDay: deleted.length, deletesPerDay });
       return send(res, 429, { error: "RateLimited" });
-    }
+    };
+    if (full()) return refuseFull();
     try {
       // The PDS's own record decides, not the caller.
-      const info = await fetchFn(new URL(`/xrpc/com.atproto.admin.getAccountInfo?did=${encodeURIComponent(did)}`, pdsUrl), {
-        headers: { authorization: adminAuth() },
-        signal: AbortSignal.timeout(10_000),
-      });
-      const account = await info.json().catch(() => ({}));
-      if (!info.ok) {
-        if (account.error === "NotFound") return send(res, 404, { error: "NotFound" });
-        log("The PDS didn't describe an account", { severity: "ERROR", did, status: info.status, error: account.error ?? null });
-        return send(res, 502, { error: "PdsError" });
-      }
+      const found = await accountInfo(did);
+      if (!found) return send(res, 502, { error: "PdsError" });
+      if (found.missing) return send(res, 404, { error: "AccountNotFound" });
+      const { account } = found;
       if (account.emailConfirmedAt) {
         log("Refused to delete a confirmed account", { severity: "WARNING", did });
         return send(res, 409, { error: "Confirmed" });
@@ -188,6 +218,8 @@ export function inviteHandler(opts) {
         log("Refused to delete a new account", { severity: "WARNING", did, indexedAt: account.indexedAt ?? null });
         return send(res, 409, { error: "TooNew" });
       }
+      // Checked again and reserved with no await in between, so overlapping requests can't pass the limit.
+      if (full()) return refuseFull();
       deleted.push(t);
       const r = await fetchFn(new URL("/xrpc/com.atproto.admin.deleteAccount", pdsUrl), {
         method: "POST",
