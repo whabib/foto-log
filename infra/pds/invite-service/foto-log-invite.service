@@ -2,7 +2,7 @@
 # Installed as /etc/systemd/system/foto-log-invite.service on foto-log-pds,
 # with server.mjs at /opt/foto-log-invite/server.mjs.
 [Unit]
-Description=foto-log invite service (mints single-use PDS invite codes)
+Description=foto-log invite service (mints single-use PDS invite codes, deletes unconfirmed accounts)
 After=network-online.target pds.service
 Wants=network-online.target
 
@@ -15,6 +15,8 @@ Environment=INVITE_PORT=3001
 Environment=PDS_URL=http://127.0.0.1:3000
 Environment=INVITE_MAX_PER_HOUR=30
 Environment=INVITE_MAX_PER_DAY=200
+Environment=DELETE_MAX_PER_DAY=50
+Environment=UNCONFIRMED_DAYS=7
 # Root-only files, copied in as read-only credentials in
 # $CREDENTIALS_DIRECTORY when the service starts; the service's own user
 # can't read the originals. Restart after changing either.

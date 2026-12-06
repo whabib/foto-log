@@ -134,6 +134,13 @@
       "when": 1796095904315,
       "tag": "0018_pds_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796584983423,
+      "tag": "0019_signup_email_confirmation",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import "server-only";
 import { createHmac, randomBytes } from "node:crypto";
+import { encrypt } from "@/lib/crypto";
 import { and, count, eq, gte, lt } from "drizzle-orm";
 import { isNameHeld } from "@/lib/account-delete-server";
 import { secret } from "@/lib/config";
@@ -131,10 +132,13 @@ export async function checkSignupHandle(input: string): Promise<HandleCheck> {
 
 /**
  * The invite service on the PDS server, which mints single-use invite codes
- * (docs/pds.md). It's only reachable inside the VPC: Cloud Run reaches the
- * VM's internal address through Direct VPC egress. PDS_INVITE_URL overrides it.
+ * and deletes unconfirmed accounts (docs/pds.md). It's only reachable inside
+ * the VPC: Cloud Run reaches the VM's internal address through Direct VPC
+ * egress. PDS_INVITE_URL overrides the invite path; the delete path is on the
+ * same host.
  */
 const INVITE_SERVICE_URL = "http://10.128.0.2:3001/_foto-log/invite";
+const DELETE_PATH = "/_foto-log/delete-unconfirmed";
 
 function inviteKey(): string | null {
   return process.env.PDS_INVITE_KEY?.trim() || null;
@@ -154,36 +158,66 @@ async function pdsCall(path: string, body: unknown, headers: Record<string, stri
 }
 
 /**
- * Asks the invite service for one single-use code. The request is signed
- * with PDS_INVITE_KEY (HMAC-SHA256 over "<timestamp>.<body>") and carries a
- * fresh nonce, so it can't be replayed.
+ * POSTs `fields` to the invite service at `path`. The request is signed with
+ * PDS_INVITE_KEY (HMAC-SHA256 over "<timestamp>.<body>") and carries a fresh
+ * nonce, so it can't be replayed.
  */
-async function mintInviteCode(key: string): Promise<{ ok: true; code: string } | { ok: false; status: number; error: unknown }> {
-  const payload = { nonce: randomBytes(16).toString("hex") };
+async function callInviteService(
+  key: string,
+  path: string | null,
+  fields: Record<string, string> = {},
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  const body = JSON.stringify({ nonce: randomBytes(16).toString("hex"), ...fields });
   const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = createHmac("sha256", key).update(`${timestamp}.${JSON.stringify(payload)}`).digest("hex");
+  const signature = createHmac("sha256", key).update(`${timestamp}.${body}`).digest("hex");
+  const inviteUrl = process.env.PDS_INVITE_URL || INVITE_SERVICE_URL;
   // A plain fetch: postToPds's SSRF guard refuses private addresses, and
   // this one is fixed configuration, not user input.
   let res: Response;
   try {
-    res = await fetch(process.env.PDS_INVITE_URL || INVITE_SERVICE_URL, {
+    res = await fetch(path ? new URL(path, inviteUrl).toString() : inviteUrl, {
       method: "POST",
       redirect: "error",
       cache: "no-store",
       headers: { "content-type": "application/json", "x-foto-log-timestamp": timestamp, "x-foto-log-signature": signature },
-      body: JSON.stringify(payload),
+      body,
       signal: AbortSignal.timeout(8000),
     });
   } catch (err) {
-    return { ok: false, status: 0, error: String(err) };
+    return { ok: false, status: 0, data: { error: String(err) } };
   }
-  const data = (await res.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
-  if (res.ok && typeof data.code === "string") return { ok: true, code: data.code };
-  return { ok: false, status: res.status, error: data.error ?? null };
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: res.ok, status: res.status, data: data && typeof data === "object" ? data : {} };
+}
+
+/** Asks the invite service for one single-use code. */
+async function mintInviteCode(key: string): Promise<{ ok: true; code: string } | { ok: false; status: number; error: unknown }> {
+  const r = await callInviteService(key, null);
+  if (r.ok && typeof r.data.code === "string") return { ok: true, code: r.data.code };
+  return { ok: false, status: r.status, error: r.data.error ?? null };
+}
+
+export type DeleteUnconfirmedResult = "deleted" | "gone" | "confirmed" | "too-new" | "failed";
+
+/**
+ * Asks the invite service to delete `did`'s account on the PDS. The service
+ * only deletes an account whose email is still unconfirmed a week after it
+ * was made, checking with the PDS itself, so the key can't delete anyone else.
+ */
+export async function deleteUnconfirmedAccount(did: string): Promise<DeleteUnconfirmedResult> {
+  const key = inviteKey();
+  if (!key) return "failed";
+  const r = await callInviteService(key, DELETE_PATH, { did });
+  if (r.ok) return "deleted";
+  if (r.data.error === "NotFound") return "gone";
+  if (r.data.error === "Confirmed") return "confirmed";
+  if (r.data.error === "TooNew") return "too-new";
+  log.error("The invite service didn't delete an unconfirmed account", { did, status: r.status, error: r.data.error ?? null });
+  return "failed";
 }
 
 export type CreateAccountResult =
-  | { ok: true; handle: string; did: string }
+  | { ok: true; handle: string; did: string; accessJwt: string }
   | { ok: false; reason: "closed" | "full" | "unavailable" | "failed"; message: string }
   | { ok: false; reason: "invalid"; errors: SignupInputErrors };
 
@@ -194,6 +228,11 @@ export type CreateAccountResult =
  * the cap by signing up there directly: this gets a single-use code from
  * the invite service on the PDS server and uses it at once. A failed createAccount doesn't count against the day,
  * and its code is just never used. Never logs the password or the code.
+ *
+ * The account starts unconfirmed: its email address is kept, along with its
+ * PDS refresh token (encrypted), until the email is confirmed
+ * (lib/signup-confirm-server.ts). The access token is returned so the first
+ * confirmation email can go out at once.
  */
 export async function createPdsAccount(input: { label: string; email: string; password: string }): Promise<CreateAccountResult> {
   const key = inviteKey();
@@ -231,15 +270,18 @@ export async function createPdsAccount(input: { label: string; email: string; pa
       if (/password/i.test(text)) return { ok: false, reason: "invalid", errors: { password: text } };
       return { ok: false, reason: "failed", message: "Something went wrong creating your account. Please try again." };
     }
-    const did = (created.data as { did?: unknown }).did;
-    if (typeof did !== "string") {
+    const { did, accessJwt, refreshJwt } = created.data as { did?: unknown; accessJwt?: unknown; refreshJwt?: unknown };
+    if (typeof did !== "string" || typeof accessJwt !== "string" || typeof refreshJwt !== "string") {
       log.error("createAccount returned no DID", { handle: handle.handle });
       return { ok: false, reason: "failed", message: "Something went wrong creating your account. Please try again." };
     }
     const db = await getDb();
-    await db.insert(pdsSignup).values({ did, handle: handle.handle }).onConflictDoNothing();
+    await db
+      .insert(pdsSignup)
+      .values({ did, handle: handle.handle, email: input.email, session: encrypt(refreshJwt, `pds-signup:${did}`) })
+      .onConflictDoNothing();
     log.info("New account on pds.foto-log.com", { did, handle: handle.handle });
-    // The session createAccount returned isn't used: sign-in goes through OAuth.
-    return { ok: true, handle: handle.handle, did };
+    // The session is only for confirming the email: sign-in goes through OAuth.
+    return { ok: true, handle: handle.handle, did, accessJwt };
   });
 }

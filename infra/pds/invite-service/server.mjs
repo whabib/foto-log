@@ -1,12 +1,15 @@
 // foto-log invite service, on foto-log-pds (see docs/pds.md, "The invite service").
 //
-// Mints one single-use invite code per request, and does nothing else, so
-// foto-log.com can let people sign up without holding the PDS admin
-// password. A request must be signed with the shared key in
-// pds-invite-key (HMAC-SHA256 over "<timestamp>.<body>"), be at most 5
-// minutes old, and carry a nonce that hasn't been seen. Then this calls
-// com.atproto.server.createInviteCode with useCount 1 on the local PDS,
-// using the admin password from pds.env, and returns { code }.
+// Does two things, so foto-log.com can let people sign up without holding
+// the PDS admin password:
+// - POST /_foto-log/invite mints one single-use invite code: it calls
+//   com.atproto.server.createInviteCode with useCount 1 and returns { code }.
+// - POST /_foto-log/delete-unconfirmed with { did } deletes an account that
+//   never confirmed its email, and only such an account: the PDS must say its
+//   email is unconfirmed and that it was made at least UNCONFIRMED_DAYS ago.
+// A request must be signed with the shared key in pds-invite-key
+// (HMAC-SHA256 over "<timestamp>.<body>"), be at most 5 minutes old, and
+// carry a nonce that hasn't been seen. The admin password comes from pds.env.
 //
 // No dependencies; runs on Ubuntu's nodejs (18+). systemd passes pds.env
 // and the key in as credentials (see foto-log-invite.service), copied when
@@ -19,6 +22,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const PATH = "/_foto-log/invite";
+export const DELETE_PATH = "/_foto-log/delete-unconfirmed";
+const DID = /^did:(plc:[a-z2-7]{24}|web:[a-z0-9.-]{1,253})$/;
 const MAX_BODY = 1024;
 const MAX_SKEW_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -50,15 +55,21 @@ function safeEqual(a, b) {
  * - adminPassword(): the PDS admin password;
  * - pdsUrl: the PDS (http://127.0.0.1:3000);
  * - perHour, perDay: how many codes it mints in any hour and any 24 hours;
+ * - deletesPerDay: how many unconfirmed accounts it deletes in any 24 hours;
+ * - unconfirmedDays: how old an unconfirmed account must be to delete;
  * - now(), fetch, log: for tests.
  */
 export function inviteHandler(opts) {
   const { key, adminPassword, pdsUrl, perHour, perDay } = opts;
+  const deletesPerDay = opts.deletesPerDay ?? 50;
+  const unconfirmedDays = opts.unconfirmedDays ?? 7;
   const now = opts.now ?? Date.now;
   const fetchFn = opts.fetch ?? fetch;
   const log = opts.log ?? ((msg, fields) => console.log(JSON.stringify({ msg, ...fields })));
   const minted = []; // times of codes minted in the last day
+  const deleted = []; // times of accounts deleted in the last day
   const nonces = new Map(); // nonce -> time first seen
+  const adminAuth = () => `Basic ${Buffer.from(`admin:${adminPassword()}`).toString("base64")}`;
 
   const send = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -66,7 +77,7 @@ export function inviteHandler(opts) {
   };
 
   return (req, res) => {
-    if (req.url !== PATH) return send(res, 404, { error: "NotFound" });
+    if (req.url !== PATH && req.url !== DELETE_PATH) return send(res, 404, { error: "NotFound" });
     if (req.method !== "POST") return send(res, 405, { error: "MethodNotAllowed" });
 
     const chunks = [];
@@ -89,12 +100,13 @@ export function inviteHandler(opts) {
         log("Refused an unsigned or stale request", { severity: "WARNING" });
         return send(res, 401, { error: "Unauthorized" });
       }
-      let nonce;
+      let fields;
       try {
-        nonce = JSON.parse(body).nonce;
+        fields = JSON.parse(body);
       } catch {
-        nonce = undefined;
+        fields = {};
       }
+      const nonce = fields?.nonce;
       if (typeof nonce !== "string" || nonce.length < 16 || nonce.length > 128) return send(res, 400, { error: "BadNonce" });
       for (const [n, at] of nonces) if (t - at > 2 * MAX_SKEW_MS) nonces.delete(n);
       if (nonces.has(nonce)) {
@@ -102,6 +114,8 @@ export function inviteHandler(opts) {
         return send(res, 401, { error: "Replayed" });
       }
       nonces.set(nonce, t);
+
+      if (req.url === DELETE_PATH) return deleteUnconfirmed(res, fields.did, t);
 
       while (minted.length && t - minted[0] > DAY) minted.shift();
       const lastHour = minted.filter((at) => t - at <= HOUR).length;
@@ -123,7 +137,7 @@ export function inviteHandler(opts) {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: `Basic ${Buffer.from(`admin:${adminPassword()}`).toString("base64")}`,
+            authorization: adminAuth(),
           },
           body: JSON.stringify({ useCount: 1 }),
           signal: AbortSignal.timeout(10_000),
@@ -145,6 +159,55 @@ export function inviteHandler(opts) {
       send(res, 200, { code });
     });
   };
+
+  async function deleteUnconfirmed(res, did, t) {
+    if (typeof did !== "string" || !DID.test(did)) return send(res, 400, { error: "BadDid" });
+    while (deleted.length && t - deleted[0] > DAY) deleted.shift();
+    if (deleted.length >= deletesPerDay) {
+      log("Delete limit reached", { severity: "WARNING", lastDay: deleted.length, deletesPerDay });
+      return send(res, 429, { error: "RateLimited" });
+    }
+    try {
+      // The PDS's own record decides, not the caller.
+      const info = await fetchFn(new URL(`/xrpc/com.atproto.admin.getAccountInfo?did=${encodeURIComponent(did)}`, pdsUrl), {
+        headers: { authorization: adminAuth() },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const account = await info.json().catch(() => ({}));
+      if (!info.ok) {
+        if (account.error === "NotFound") return send(res, 404, { error: "NotFound" });
+        log("The PDS didn't describe an account", { severity: "ERROR", did, status: info.status, error: account.error ?? null });
+        return send(res, 502, { error: "PdsError" });
+      }
+      if (account.emailConfirmedAt) {
+        log("Refused to delete a confirmed account", { severity: "WARNING", did });
+        return send(res, 409, { error: "Confirmed" });
+      }
+      const made = Date.parse(account.indexedAt);
+      if (!(t - made >= unconfirmedDays * DAY)) {
+        log("Refused to delete a new account", { severity: "WARNING", did, indexedAt: account.indexedAt ?? null });
+        return send(res, 409, { error: "TooNew" });
+      }
+      deleted.push(t);
+      const r = await fetchFn(new URL("/xrpc/com.atproto.admin.deleteAccount", pdsUrl), {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: adminAuth() },
+        body: JSON.stringify({ did }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        deleted.splice(deleted.indexOf(t), 1);
+        log("The PDS didn't delete an account", { severity: "ERROR", did, status: r.status, error: data.error ?? null });
+        return send(res, 502, { error: "PdsError" });
+      }
+    } catch (err) {
+      log("Couldn't reach the PDS", { severity: "ERROR", error: String(err) });
+      return send(res, 502, { error: "PdsError" });
+    }
+    log("Deleted an unconfirmed account", { severity: "INFO", did, lastDay: deleted.length });
+    send(res, 200, { deleted: true });
+  }
 }
 
 function main() {
@@ -165,6 +228,8 @@ function main() {
     pdsUrl: process.env.PDS_URL ?? "http://127.0.0.1:3000",
     perHour: Number(process.env.INVITE_MAX_PER_HOUR ?? 30),
     perDay: Number(process.env.INVITE_MAX_PER_DAY ?? 200),
+    deletesPerDay: Number(process.env.DELETE_MAX_PER_DAY ?? 50),
+    unconfirmedDays: Number(process.env.UNCONFIRMED_DAYS ?? 7),
   });
   const host = process.env.INVITE_HOST ?? "127.0.0.1";
   createServer(handler).listen(port, host, () => console.log(JSON.stringify({ msg: `Listening on ${host}:${port}` })));

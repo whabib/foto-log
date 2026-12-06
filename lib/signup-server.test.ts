@@ -35,6 +35,7 @@ const fakeDb = {
 };
 vi.mock("@/lib/db", () => ({ getDb: async () => fakeDb, withLock: (_n: string, fn: () => unknown) => fn() }));
 vi.mock("@/lib/config", () => ({ secret: () => "test-secret" }));
+vi.mock("@/lib/crypto", () => ({ encrypt: (plain: string, context: string) => `enc(${plain}|${context})` }));
 vi.mock("@/lib/log", () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 const didForName = vi.fn();
 const isNameHeld = vi.fn();
@@ -48,7 +49,7 @@ vi.mock("@/lib/pds-handles-server", () => ({
 }));
 vi.mock("@/lib/safe-fetch", () => ({ postToPds: (u: URL, b: unknown, h: unknown) => postToPds(u, b, h) }));
 
-const { checkSignupHandle, createPdsAccount } = await import("./signup-server");
+const { checkSignupHandle, createPdsAccount, deleteUnconfirmedAccount } = await import("./signup-server");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 /** The invite service (global fetch). */
@@ -96,7 +97,7 @@ describe("checkSignupHandle", () => {
 describe("createPdsAccount", () => {
   it("gets a single-use invite from the invite service, creates the account and counts it", async () => {
     pds(() => json({ did: "did:plc:newbie", handle: "newbie.foto-log.com", accessJwt: "x", refreshJwt: "y" }));
-    expect(await createPdsAccount(input)).toEqual({ ok: true, handle: "newbie.foto-log.com", did: "did:plc:newbie" });
+    expect(await createPdsAccount(input)).toEqual({ ok: true, handle: "newbie.foto-log.com", did: "did:plc:newbie", accessJwt: "x" });
     const [inviteUrl, inviteInit] = inviteFetch.mock.calls[0] as [string, RequestInit];
     expect(inviteUrl).toBe("http://10.128.0.2:3001/_foto-log/invite");
     expect(inviteInit.method).toBe("POST");
@@ -113,7 +114,13 @@ describe("createPdsAccount", () => {
     expect(accountBody).toEqual({ handle: "newbie.foto-log.com", email: input.email, password: input.password, inviteCode: "pds-foto-log-com-abcde-fghij" });
     // The invite key goes only to the invite service.
     expect(accountHeaders).toEqual({});
-    expect(inserted).toEqual([{ table: pdsSignup, values: { did: "did:plc:newbie", handle: "newbie.foto-log.com" } }]);
+    // Unconfirmed: the address and the (encrypted) refresh token are kept for confirming.
+    expect(inserted).toEqual([
+      {
+        table: pdsSignup,
+        values: { did: "did:plc:newbie", handle: "newbie.foto-log.com", email: input.email, session: "enc(y|pds-signup:did:plc:newbie)" },
+      },
+    ]);
   });
 
   it("stops at the daily cap, or when sign-up is off, before touching the PDS", async () => {
@@ -128,7 +135,7 @@ describe("createPdsAccount", () => {
   it("goes past 20 with no limit", async () => {
     signupsToday = 500;
     settingsRow = { enabled: true, limited: false, dailyCap: 20, extraDay: null, extra: 0 };
-    pds(() => json({ did: "did:plc:newbie" }));
+    pds(() => json({ did: "did:plc:newbie", accessJwt: "x", refreshJwt: "y" }));
     expect(await createPdsAccount(input)).toMatchObject({ ok: true });
   });
 
@@ -156,5 +163,32 @@ describe("createPdsAccount", () => {
     expect(await createPdsAccount(input)).toMatchObject({ ok: false, reason: "unavailable" });
     expect(postToPds).not.toHaveBeenCalled();
     expect(inviteFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleteUnconfirmedAccount", () => {
+  it("asks the invite service, signed, to delete one account", async () => {
+    inviteFetch.mockImplementation(async () => json({ deleted: true }));
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("deleted");
+    const [url, init] = inviteFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://10.128.0.2:3001/_foto-log/delete-unconfirmed");
+    expect(JSON.parse(init.body as string)).toEqual({ nonce: expect.stringMatching(/^[0-9a-f]{32}$/), did: "did:plc:newbie" });
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-foto-log-signature"]).toBe(
+      createHmac("sha256", "invite-key").update(`${headers["x-foto-log-timestamp"]}.${init.body}`).digest("hex"),
+    );
+  });
+
+  it("reports what the service found instead of deleting", async () => {
+    inviteFetch.mockImplementationOnce(async () => json({ error: "NotFound" }, 404));
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("gone");
+    inviteFetch.mockImplementationOnce(async () => json({ error: "Confirmed" }, 409));
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("confirmed");
+    inviteFetch.mockImplementationOnce(async () => json({ error: "TooNew" }, 409));
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("too-new");
+    inviteFetch.mockRejectedValueOnce(new Error("connect ETIMEDOUT"));
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("failed");
+    delete process.env.PDS_INVITE_KEY;
+    expect(await deleteUnconfirmedAccount("did:plc:newbie")).toBe("failed");
   });
 });
