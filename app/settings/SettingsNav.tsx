@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-/** The Settings pages; Group Management only for a group. */
-export default function SettingsNav({ isGroup }: { isGroup: boolean }) {
+/** The Settings pages. */
+export default function SettingsNav() {
   const pathname = usePathname();
   const pages = [
     { href: "/settings", label: "Profile" },
-    ...(isGroup ? [{ href: "/settings/group", label: "Group Management" }] : []),
+    { href: "/settings/group", label: "Group Management" },
     { href: "/settings/customize", label: "Member Page Customization" },
     { href: "/settings/delete", label: "Delete Account" },
   ];
