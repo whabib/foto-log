@@ -1,9 +1,11 @@
 import "server-only";
-import { blueskyProfile } from "@/lib/bsky-profile";
+import { renderAbout } from "@/lib/about-text";
 import { getPool } from "@/lib/db";
 import { formatLocation } from "@/lib/geo";
 import type { JoinPolicy, MembershipStatus } from "@/lib/groups-server";
+import { resolveActor } from "@/lib/identity";
 import { photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
+import { shownProfile } from "@/lib/shown-profile-server";
 
 /** Groups per page of the directory. */
 export const DIRECTORY_PAGE_SIZE = 30;
@@ -15,8 +17,8 @@ export type DirectoryGroup = {
   name: string | null;
   joinPolicy: JoinPolicy;
   members: number;
-  /** The group's Bluesky profile description and avatar. */
-  description: string | null;
+  /** The group's About Me (or its profile's bio), as safe HTML, and its profile photo. */
+  descriptionHtml: string | null;
   avatar: string | null;
   /** Its location from its member page settings, if it set one. */
   location: string | null;
@@ -74,7 +76,12 @@ export async function groupDirectory(
     ),
     pool.query<{ n: string }>(`SELECT count(*) AS n FROM fotolog_group g WHERE ${visible}`),
   ]);
-  const profiles = await Promise.all(rows.map((r) => blueskyProfile(r.did)));
+  const profiles = await Promise.all(
+    rows.map(async (r) => {
+      const actor = await resolveActor(r.did).catch(() => null);
+      return actor ? shownProfile(actor).catch(() => null) : null;
+    }),
+  );
   return {
     total: Number(totals[0].n),
     groups: rows.map((r, i) => {
@@ -86,8 +93,8 @@ export async function groupDirectory(
         name,
         joinPolicy: r.join_policy === "approval" ? "approval" : "open",
         members: Number(r.members),
-        description: profiles[i].description,
-        avatar: profiles[i].avatar,
+        descriptionHtml: profiles[i]?.about ? renderAbout(profiles[i]!.about!) : null,
+        avatar: profiles[i]?.avatar ?? null,
         location: r.country ? formatLocation({ country: r.country, region: r.region, locality: r.locality }) : null,
         latest:
           r.rkey && r.image_cid && r.created_at

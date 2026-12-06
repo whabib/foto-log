@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { getCurrentUser } from "@/lib/auth";
-import { blueskyProfile } from "@/lib/bsky-profile";
+import { renderAbout } from "@/lib/about-text";
 import { primaryNames } from "@/lib/fotolog-name-server";
 import { isMember, isOnList } from "@/lib/friends-server";
 import { allEntries, type Guestbook, type GuestbookEntry } from "@/lib/guestbook/entries";
@@ -9,13 +9,15 @@ import { getGuestbook, mayReply, notAllowedMessage } from "@/lib/guestbook/serve
 import { memberPageLook } from "@/lib/member-settings";
 import { resolveMemberPage } from "@/lib/member-resolve-server";
 import { getMemberImages } from "@/lib/member-profile-server";
+import { pickShownProfile } from "@/lib/member-profile";
+import { fallbackProfile, shownAvatars } from "@/lib/shown-profile-server";
 import { getMemberSettings } from "@/lib/member-settings-server";
 import { getGroup, isGroupPostBy, memberCount, membership, type Group, type MembershipStatus } from "@/lib/groups-server";
 import { resolveActor } from "@/lib/identity";
 import { isValidDateKey, parsePhotoRecordKey, photoRecordKey } from "@/lib/photo-record";
 import { railWindow } from "@/lib/photos/rail";
 import { fetchPhoto, listPhotos, photoNeighbors, type StoredPhoto } from "@/lib/photos/server";
-import type { MemberRef } from "@/lib/photos/urls";
+import { memberImageUrl, type MemberRef } from "@/lib/photos/urls";
 import { issueViewToken } from "@/lib/views-server";
 import { log } from "@/lib/log";
 
@@ -27,8 +29,11 @@ function keyForSegment(segment: string): string | null {
   return parsePhotoRecordKey(segment) ? segment : null;
 }
 
-/** A group page's extras: the group, its size, where the viewer stands, and its Bluesky description. */
-export type GroupInfo = Group & { members: number; viewer: MembershipStatus | null; description: string | null };
+/** A group page's extras: the group, its size, and where the viewer stands. */
+export type GroupInfo = Group & { members: number; viewer: MembershipStatus | null };
+
+/** A member's About Me (or their profile's bio), as safe HTML to show. */
+export type ShownAbout = { html: string; source: "foto-log" | "bio" };
 
 /**
  * Everything the member page needs. Without `date`, the center photo is the
@@ -47,7 +52,7 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
     listPhotos(owner, { limit: RECENT_PHOTOS }),
     key ? fetchPhoto(owner, key) : Promise.resolve(null),
     getMemberSettings(owner.did),
-    blueskyProfile(owner.did),
+    fallbackProfile(owner),
     getCurrentUser(),
     getMemberImages(owner),
     getGroup(owner.did),
@@ -87,12 +92,14 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   const [groupInfo, uploader] = await Promise.all([
     group
       ? Promise.all([memberCount(group.did), user ? membership(group.did, user.did) : null]).then(
-          ([members, viewer]): GroupInfo => ({ ...group, members, viewer, description: profile.description }),
+          ([members, viewer]): GroupInfo => ({ ...group, members, viewer }),
         )
       : null,
     photo ? creditFor(owner.did, photo) : null,
   ]);
 
+  const shown = pickShownProfile(images, profile, (cid) => memberImageUrl(owner.did, cid));
+  const about: ShownAbout | null = shown.about ? { html: renderAbout(shown.about), source: shown.about.source } : null;
   const isOwner = user?.did === owner.did;
   return {
     owner,
@@ -101,7 +108,8 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
     guestbook,
     look: memberPageLook(settings, owner),
     images,
-    avatar: profile.avatar,
+    avatar: shown.avatar,
+    about,
     photo,
     recent: rail,
     older,
@@ -139,19 +147,33 @@ async function uploaderOf(did: string): Promise<MemberRef> {
   }
 }
 
-/** Adds each guestbook author's primary Fotolog name, replies included, without touching the cached entries. */
+/**
+ * Adds each guestbook author's primary Fotolog name, and shows their
+ * foto-log profile photo where they set one, replies included, without
+ * touching the cached entries.
+ */
 async function withAuthorNames(guestbook: Guestbook): Promise<Guestbook> {
   if (guestbook.entries.length === 0) return guestbook;
-  const dids = [...new Set(Array.from(allEntries(guestbook.entries), (e) => e.author.did))];
-  const names = await primaryNames(dids).catch((err) => {
-    log.warn("Couldn't load guestbook names", { err });
-    return new Map<string, string>();
-  });
-  if (names.size === 0) return guestbook;
+  const authors = new Map(Array.from(allEntries(guestbook.entries), (e) => [e.author.did, e.author.avatar] as const));
+  const dids = [...authors.keys()];
+  const [names, avatars] = await Promise.all([
+    primaryNames(dids).catch((err) => {
+      log.warn("Couldn't load guestbook names", { err });
+      return new Map<string, string>();
+    }),
+    shownAvatars(dids, authors).catch((err) => {
+      log.warn("Couldn't load guestbook profile photos", { err });
+      return authors;
+    }),
+  ]);
   const named = (entries: GuestbookEntry[]): GuestbookEntry[] =>
     entries.map((e) => ({
       ...e,
-      author: names.has(e.author.did) ? { ...e.author, name: names.get(e.author.did) } : e.author,
+      author: {
+        ...e.author,
+        ...(names.has(e.author.did) ? { name: names.get(e.author.did) } : {}),
+        avatar: avatars.get(e.author.did) ?? null,
+      },
       replies: named(e.replies),
     }));
   return { ...guestbook, entries: named(guestbook.entries) };

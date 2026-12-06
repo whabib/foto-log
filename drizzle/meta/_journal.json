@@ -141,6 +141,13 @@
       "when": 1796584983423,
       "tag": "0019_signup_email_confirmation",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796599521696,
+      "tag": "0020_member_avatar",
+      "breakpoints": true
     }
   ]
 }

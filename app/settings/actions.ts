@@ -7,13 +7,16 @@ import { type SettingsField, validateMemberSettings } from "@/lib/member-setting
 import { getMemberSettings, updateMemberSettings } from "@/lib/member-settings-server";
 import { approveRequest, leaveGroup, setGroup } from "@/lib/groups-server";
 import { checkName, memberName, type SetNameResult, setFotologName, setShowFotologName } from "@/lib/fotolog-name-server";
+import { validateAbout } from "@/lib/member-profile";
+import { setMemberAbout } from "@/lib/member-profile-server";
+import { PhotoError } from "@/lib/photos/server";
 import { log } from "@/lib/log";
 import { nextAfterSave } from "@/lib/welcome";
 
 export type SaveState =
   | { status: "idle" }
   | { status: "saved" }
-  | { status: "error"; errors: Partial<Record<SettingsField, string>>; message?: string };
+  | { status: "error"; errors: Partial<Record<SettingsField | "aboutMe", string>>; message?: string; signIn?: boolean };
 
 /** Which settings each page's form saves; the rest keep their saved values. */
 const SECTION_FIELDS: Record<"profile" | "page", SettingsField[]> = {
@@ -34,7 +37,17 @@ export async function saveSettings(_prev: SaveState, form: FormData): Promise<Sa
     ]),
   ) as Record<SettingsField, string | null>;
   const result = validateMemberSettings(input);
-  if (!result.ok) return { status: "error", errors: result.errors };
+  // The Profile page sends the About Me only when it changed, since it's saved to the member's repo.
+  const about =
+    section === "profile" && form.get("aboutChanged") === "1"
+      ? validateAbout(form.get("aboutMode"), form.get("aboutMe"))
+      : null;
+  if (!result.ok || (about && !about.ok)) {
+    return {
+      status: "error",
+      errors: { ...(result.ok ? {} : result.errors), ...(about && !about.ok ? { aboutMe: about.error } : {}) },
+    };
+  }
   // Only members with a Fotolog name get the choice.
   const primary = form.get("primaryName")?.toString();
   try {
@@ -47,7 +60,11 @@ export async function saveSettings(_prev: SaveState, form: FormData): Promise<Sa
       const { name } = await memberName(user.did);
       if (name) await setShowFotologName(user.did, primary === "fotolog");
     }
+    if (about?.ok) await setMemberAbout(user, about.value);
   } catch (err) {
+    if (err instanceof PhotoError && err.code === "session_expired") {
+      return { status: "error", errors: {}, message: err.message, signIn: true };
+    }
     log.error("Saving member settings failed", { did: user.did, err });
     return { status: "error", errors: {}, message: "Something went wrong saving. Please try again." };
   }

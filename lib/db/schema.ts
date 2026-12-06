@@ -64,6 +64,13 @@ export const member = pgTable("member", {
   fotologName: text("fotolog_name").unique(),
   /** Whether the Fotolog name, rather than the Bluesky handle, is the member's primary name. */
   showFotologName: boolean("show_fotolog_name").notNull().default(true),
+  /**
+   * The blob CID of the profile photo in the member's com.foto-log.profile
+   * record, as last seen, for lists of members. Null if they haven't set one.
+   */
+  avatarCid: text("avatar_cid"),
+  /** When avatar_cid was true: the record's updatedAt, so an older read can't overwrite a newer one. */
+  avatarAsOf: timestamp("avatar_as_of", { withTimezone: true }),
 });
 
 /**

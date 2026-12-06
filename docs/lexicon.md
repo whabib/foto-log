@@ -56,7 +56,9 @@ Images a member uploads to customize their fotolog page live in a `com.foto-log.
 | `titleImage` | no | `#image`. Shown across the top of the member page in place of the text title. |
 | `wallpaper` | no | `#image`. Fills the page around the member page. |
 | `wallpaperMode` | no | `tile` (repeat at natural size) or `fill` (cover the window). Anything else reads as `tile`. |
-| `avatar` | no | `#image`. The member's profile photo on foto-log.com, in place of their Bluesky avatar. |
+| `avatar` | no | `#image`. The member's profile photo on foto-log.com, in place of their Bluesky avatar. Cropped square in the browser and saved at 400×400. |
+| `aboutMe` | no | What the member says about themselves, as Markdown, up to 2000 graphemes (20,000 bytes). Shown on foto-log.com in place of their profile's bio. |
+| `hideBio` | no | Boolean. When `true` and `aboutMe` isn't set, no About Me is shown, rather than the profile's bio. |
 | `updatedAt` | yes | ATProto datetime. |
 
 `#image` is `{ image, aspectRatio? }`: an `image/*` blob of at most 1,000,000 bytes, and its width and height (`com.foto-log.photo#aspectRatio`). A missing field means the member hasn't set that image; removing an image deletes its field.
@@ -67,7 +69,15 @@ Images a member uploads to customize their fotolog page live in a `com.foto-log.
 - `lib/member-profile-server.ts`:
   - `getMemberImages()` reads the record from the member's PDS, cached for a minute.
   - `setMemberImage()` uploads a blob and sets one field, or clears it, and/or sets `wallpaperMode`. It keeps the other fields and uses `swapRecord` so concurrent changes don't overwrite each other.
+- `setMemberAbout()` sets `aboutMe`, or clears it to use the profile's bio (`hideBio` to show nothing). Both setters share `changeProfileRecord()`.
+- `member.avatar_cid` keeps a copy of the profile photo's CID, updated on each save and each read of the record (`member.avatar_as_of` keeps an older read from overwriting a newer save; a read error other than RecordNotFound leaves it alone), so lists of members (the directory, guestbooks, account switcher) don't read every member's record.
 - Images are served from the Bluesky CDN, like photos (`memberImageUrl`).
+
+## Profile photo and About Me
+
+What foto-log shows for an account (`lib/shown-profile-server.ts`, `pickShownProfile()`): its `avatar` and `aboutMe` from this record, else the avatar and bio (`description`) of its Bluesky profile, from the public AppView, unless `hideBio` is set. Accounts on pds.foto-log.com get no fallbacks: they show only what they set here, and a placeholder otherwise.
+
+The About Me is rendered by `lib/about-text.ts`. Raw HTML is shown as text, images aren't loaded, and the only links are http(s) addresses that show where they go: a bare address links as itself, and a Markdown link `[label](url)` shows its label followed by the address as the link. A profile bio is plain text, with line breaks kept and addresses linked.
 - Writing the record needs the `repo:com.foto-log.profile` OAuth scope. Members who signed in before it was added are asked to sign in again.
 
 # Publishing foto-log's lexicons

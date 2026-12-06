@@ -22,6 +22,10 @@ export interface Main {
   /** How the wallpaper fills the page: 'tile' repeats it at its natural size, 'fill' covers the window. */
   wallpaperMode?: 'tile' | 'fill' | (string & {})
   avatar?: Image
+  /** What the member says about themselves, as Markdown. Shown on foto-log.com in place of the bio from their profile. */
+  aboutMe?: string
+  /** When true and aboutMe isn't set, no About Me is shown at all, rather than the bio from the member's profile. */
+  hideBio?: boolean
   updatedAt: string
   [k: string]: unknown
 }

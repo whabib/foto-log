@@ -1,8 +1,8 @@
 import "server-only";
-import { blueskyProfile } from "@/lib/bsky-profile";
 import { getPool } from "@/lib/db";
 import { formatLocation } from "@/lib/geo";
 import { photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
+import { shownAvatars } from "@/lib/shown-profile-server";
 
 /** Members per page of the directory. */
 export const MEMBER_DIRECTORY_PAGE_SIZE = 30;
@@ -19,7 +19,7 @@ export type DirectoryMember = {
   handle: string | null;
   /** The member's primary Fotolog name, if they have one. */
   name: string | null;
-  /** Their Bluesky avatar. */
+  /** Their profile photo: their foto-log one, else their Bluesky avatar. */
   avatar: string | null;
   /** Their location from their settings, if they set one. */
   location: string | null;
@@ -76,17 +76,17 @@ export async function memberDirectory(
     ),
     pool.query<{ n: string }>(`SELECT count(*) AS n FROM member m WHERE ${visible}`),
   ]);
-  const profiles = await Promise.all(rows.map((r) => blueskyProfile(r.did)));
+  const avatars = await shownAvatars(rows.map((r) => r.did));
   return {
     total: Number(totals[0].n),
-    members: rows.map((r, i) => {
+    members: rows.map((r) => {
       const name = r.show_fotolog_name ? r.fotolog_name : null;
       const ref = { did: r.did, handle: r.handle, name };
       return {
         did: r.did,
         handle: r.handle,
         name,
-        avatar: profiles[i].avatar,
+        avatar: avatars.get(r.did) ?? null,
         location: r.country ? formatLocation({ country: r.country, region: r.region, locality: r.locality }) : null,
         latest:
           r.rkey && r.image_cid && r.created_at

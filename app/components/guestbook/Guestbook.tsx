@@ -1,4 +1,5 @@
 import Link from "next/link";
+import CdnImg from "@/app/components/CdnImg";
 import { RichText } from "@atproto/api";
 import LocalTime from "@/app/components/LocalTime";
 import {
@@ -55,8 +56,7 @@ function Entries({
       {entries.map((e) => (
         <li key={e.uri} className="entry">
           {e.author.avatar ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img className="entry-avatar" src={e.author.avatar} alt="" width={36} height={36} loading="lazy" />
+            <CdnImg className="entry-avatar" src={e.author.avatar} alt="" width={36} height={36} loading="lazy" />
           ) : (
             <span className="entry-avatar avatar-empty" aria-hidden="true" />
           )}
