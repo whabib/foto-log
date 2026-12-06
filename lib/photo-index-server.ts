@@ -128,7 +128,8 @@ export async function rememberHandle(did: string, handle: string | null): Promis
 
 /** Re-resolves a member's handle after Jetstream reports an identity change. */
 async function refreshHandle(did: string): Promise<void> {
-  const actor = await resolveActor(did);
+  // Skip the cache: it may still hold the DID document from before the change.
+  const actor = await resolveActor(did, { fresh: true });
   if (actor) {
     await rememberHandle(did, actor.handle);
     // A member who changes to name.foto-log.com, where `name` is someone

@@ -13,7 +13,7 @@ import {
 } from "@/lib/member-profile";
 import { MAX_IMAGE_BYTES } from "@/lib/photo-record";
 import { agentFor, PhotoError } from "@/lib/photos/server";
-import { fetchFromPds } from "@/lib/safe-fetch";
+import { fetchFromRepo } from "@/lib/repo-fetch";
 import { TtlCache } from "@/lib/ttl-cache";
 import { log } from "@/lib/log";
 
@@ -26,13 +26,16 @@ export async function getMemberImages(actor: Actor, opts: { fresh?: boolean } = 
     const hit = cache.get(actor.did);
     if (hit) return hit.value;
   }
-  const url = new URL("/xrpc/com.atproto.repo.getRecord", actor.pds);
-  url.searchParams.set("repo", actor.did);
-  url.searchParams.set("collection", PROFILE_COLLECTION);
-  url.searchParams.set("rkey", PROFILE_RKEY);
+  const url = (pds: URL) => {
+    const u = new URL("/xrpc/com.atproto.repo.getRecord", pds);
+    u.searchParams.set("repo", actor.did);
+    u.searchParams.set("collection", PROFILE_COLLECTION);
+    u.searchParams.set("rkey", PROFILE_RKEY);
+    return u;
+  };
   let images = NO_MEMBER_IMAGES;
   try {
-    const res = await fetchFromPds(url);
+    const { res } = await fetchFromRepo(actor, url);
     if (res.ok) {
       const body = (await res.json()) as { value: unknown };
       const { jsonToLex } = await import("@atproto/lexicon");
