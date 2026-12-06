@@ -29,8 +29,8 @@ function useGroupAction() {
 }
 
 /**
- * On the Profile page: turn the account into a group, or back. Saves
- * straight away, apart from the form's Save.
+ * On the Group Management page: turn the account into a group, or back.
+ * Saves straight away.
  */
 export function GroupToggle({ isGroup }: { isGroup: boolean }) {
   const { pending, run, errorLine } = useGroupAction();
@@ -68,9 +68,6 @@ export function GroupToggle({ isGroup }: { isGroup: boolean }) {
       <p className="hint">
         This account is a group. Members can post a photo to it once a day, so foto-log stays signed in to it
         even after you sign out. To end that, choose Stop being a group, then sign out.
-      </p>
-      <p>
-        <Link href="/settings/group">Group Management</Link>: who can join, members and requests.
       </p>
       <button
         type="button"
