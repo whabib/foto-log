@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { secret } from "@/lib/config";
 import { indexTick } from "@/lib/photo-index-server";
 import { log } from "@/lib/log";
+import { expireUnconfirmedSignups } from "@/lib/signup-confirm-server";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +22,19 @@ const MAX_LAG_SECONDS = 15 * 60;
 /**
  * Runs the photo indexer once: catches up from Jetstream and backfills a
  * few members. Called every 3 minutes by Cloud Scheduler with the
- * INDEX_TICK_SECRET bearer token (docs/infra.md).
+ * INDEX_TICK_SECRET bearer token (docs/infra.md). Each run also deletes
+ * foto-log.com accounts that didn't confirm their email within a week.
  */
 export async function POST(request: Request) {
   if (!authorized(request.headers.get("authorization"))) {
     return new Response("Unauthorized", { status: 401 });
+  }
+  // Separate from the index, so a failure in one doesn't stop the other.
+  try {
+    const expired = await expireUnconfirmedSignups();
+    if (expired.deleted || expired.confirmed || expired.failed) log.info("Expired unconfirmed sign-ups", expired);
+  } catch (err) {
+    log.error("Couldn't expire unconfirmed sign-ups", { err });
   }
   try {
     const result = await indexTick();

@@ -8,6 +8,7 @@ import { reopenAccount } from "@/lib/account-delete-server";
 import { backfillOnSignIn, rememberHandle } from "@/lib/photo-index-server";
 import { memberPath } from "@/lib/photos/urls";
 import { claimPdsHandleName, isOnFotoLogPds, pdsHandleClash } from "@/lib/pds-handles-server";
+import { needsEmailConfirmation, rememberPendingSignup } from "@/lib/signup-confirm-server";
 import {
   callbackErrorDetails,
   getOAuthClient,
@@ -33,6 +34,13 @@ export async function GET(request: NextRequest) {
       // Drop the tokens just issued; a banned member can't sign in.
       await endAllSessions(session.did);
       return redirectTo("/login?error=banned");
+    }
+    // A foto-log.com sign-up can't sign in until its email is confirmed:
+    // it goes back to the code page instead (issue #123).
+    if (await needsEmailConfirmation(session.did)) {
+      await endAllSessions(session.did);
+      await rememberPendingSignup(session.did);
+      return redirectTo("/signup/confirm");
     }
     const handle = await lookupHandle(session);
     // Accounts on pds.foto-log.com need a verified handle, so the namespace

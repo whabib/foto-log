@@ -6,7 +6,9 @@ import { pageParam } from "@/lib/page-param";
 import { ADMIN_PAGE_SIZE, adminMembers, isAdmin } from "@/lib/admin-server";
 import { memberPath } from "@/lib/photos/urls";
 import MemberActions from "./MemberActions";
+import ResendConfirmation from "./ResendConfirmation";
 import SignupControls from "./SignupControls";
+import { unconfirmedSignups } from "@/lib/signup-confirm-server";
 import { canCreateAccounts, signupStatus } from "@/lib/signup-server";
 
 export const metadata: Metadata = { title: "Admin · foto-log" };
@@ -23,7 +25,11 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
   const { page: pageValue } = await searchParams;
   const page = pageParam(pageValue);
-  const [{ rows, total }, signup] = await Promise.all([adminMembers(page), signupStatus()]);
+  const [{ rows, total }, signup, unconfirmed] = await Promise.all([
+    adminMembers(page),
+    signupStatus(),
+    unconfirmedSignups(),
+  ]);
   const pages = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE));
 
   return (
@@ -55,6 +61,45 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
         <p className="muted">
           Last changed {dateTimeFormat.format(signup.updatedAt)} UTC{signup.updatedBy ? ` by ${signup.updatedBy}` : ""}.
         </p>
+      )}
+      <h3>Unconfirmed sign-ups</h3>
+      {unconfirmed.length === 0 ? (
+        <p className="muted">None: every new foto-log.com account has confirmed its email.</p>
+      ) : (
+        <>
+          <p className="muted">
+            New foto-log.com accounts whose email isn&rsquo;t confirmed yet. They can&rsquo;t sign in to foto-log
+            until it is, and are deleted (freeing the name) a week after signing up.
+          </p>
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">Account</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Signed up (UTC)</th>
+                  <th scope="col">Deleted on (UTC)</th>
+                  <th scope="col">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {unconfirmed.map((s) => (
+                  <tr key={s.did}>
+                    <td title={s.did}>@{s.handle}</td>
+                    <td>{s.email ?? ""}</td>
+                    <td>{dateTimeFormat.format(s.createdAt)}</td>
+                    <td>{dateFormat.format(s.deadline)}</td>
+                    <td>
+                      <ResendConfirmation did={s.did} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
       <h2>Members</h2>
       <p className="muted">

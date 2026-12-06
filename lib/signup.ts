@@ -110,3 +110,35 @@ export function applySignupChange(settings: SignupSettings, change: SignupChange
       return { ...settings, enabled: true };
   }
 }
+
+/** Days a new account has to confirm its email before it's deleted and its name freed. */
+export const UNCONFIRMED_DAYS = 7;
+/** Seconds between confirmation emails to one account. */
+export const RESEND_SECONDS = 60;
+
+/** When an account made at `createdAt` is deleted if its email is still unconfirmed. */
+export function unconfirmedDeadline(createdAt: Date): Date {
+  return new Date(createdAt.getTime() + UNCONFIRMED_DAYS * 86_400_000);
+}
+
+/** Seconds until another confirmation email may go out, or 0 if one may go now. */
+export function resendWait(lastSent: Date | null, now = new Date()): number {
+  if (!lastSent) return 0;
+  return Math.max(0, Math.ceil((lastSent.getTime() + RESEND_SECONDS * 1000 - now.getTime()) / 1000));
+}
+
+/**
+ * The confirmation code as the PDS expects it, from what was typed: the PDS
+ * sends codes like "ABCDE-FGHIJ", so case, spaces and a missing hyphen are
+ * forgiven. Null if it can't be one.
+ */
+export function normalizeConfirmationCode(typed: string): string | null {
+  const plain = typed.toUpperCase().replace(/[\s-]/g, "");
+  if (!/^[A-Z0-9]{10}$/.test(plain)) return null;
+  return `${plain.slice(0, 5)}-${plain.slice(5)}`;
+}
+
+/** The email check from the sign-up form, for changing the address while unconfirmed. */
+export function emailError(email: string): string | null {
+  return signupInputErrors(email, "x".repeat(PASSWORD_MIN), "x".repeat(PASSWORD_MIN)).email ?? null;
+}

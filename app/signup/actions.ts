@@ -3,9 +3,8 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCurrentUser, hasRoomForAccount } from "@/lib/auth";
-import { log } from "@/lib/log";
-import { startSignIn } from "@/lib/oauth/client";
 import { type SignupInputErrors, signupInputErrors } from "@/lib/signup";
+import { rememberPendingSignup, sendFirstConfirmation } from "@/lib/signup-confirm-server";
 import { allowSignupAttempt, checkSignupHandle, clientKey, createPdsAccount, type HandleCheck } from "@/lib/signup-server";
 
 export type SignUpState =
@@ -24,8 +23,9 @@ async function clientIp(): Promise<string> {
 }
 
 /**
- * Creates the account on pds.foto-log.com, then signs the new member in
- * through OAuth with their handle filled in, so they land on /welcome.
+ * Creates the account on pds.foto-log.com, has the PDS email a confirmation
+ * code, and sends the person to /signup/confirm. Signing in to foto-log
+ * waits until the email is confirmed.
  */
 export async function signUp(_prev: SignUpState, form: FormData): Promise<SignUpState> {
   const handle = String(form.get("handle") ?? "").trim();
@@ -48,12 +48,8 @@ export async function signUp(_prev: SignUpState, form: FormData): Promise<SignUp
       : { status: "error", message: result.message, errors: {}, values };
   }
 
-  let url: URL;
-  try {
-    url = await startSignIn(result.handle);
-  } catch (err) {
-    log.warn("Sign-in after sign-up could not start", { handle: result.handle, err });
-    redirect(`/login?error=failed`);
-  }
-  redirect(url.toString());
+  // If this email doesn't go out, /signup/confirm offers to send it again.
+  await sendFirstConfirmation(result.did, result.accessJwt).catch(() => null);
+  await rememberPendingSignup(result.did);
+  redirect("/signup/confirm");
 }

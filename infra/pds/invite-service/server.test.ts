@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { envValue, inviteHandler, PATH, sign } from "./server.mjs";
+import { DELETE_PATH, envValue, inviteHandler, PATH, sign, STATUS_PATH } from "./server.mjs";
 
 const KEY = "k".repeat(64);
 let server: Server;
@@ -26,8 +26,8 @@ async function start(limits = { perHour: 30, perDay: 200 }) {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-function signed(opts: { nonce?: string; key?: string; at?: number; path?: string; method?: string } = {}) {
-  const body = JSON.stringify({ nonce: opts.nonce ?? `nonce-${++n}-${"x".repeat(16)}` });
+function signed(opts: { nonce?: string; key?: string; at?: number; path?: string; method?: string; did?: string } = {}) {
+  const body = JSON.stringify({ nonce: opts.nonce ?? `nonce-${++n}-${"x".repeat(16)}`, ...(opts.did ? { did: opts.did } : {}) });
   const ts = String(Math.floor((opts.at ?? clock) / 1000));
   return fetch(base + (opts.path ?? PATH), {
     method: opts.method ?? "POST",
@@ -102,6 +102,130 @@ describe("invite service", () => {
     pds.mockResolvedValueOnce(new Response(JSON.stringify({ error: "AuthRequired" }), { status: 401 }));
     expect((await signed()).status).toBe(502);
     expect((await signed()).status).toBe(200);
+  });
+});
+
+describe("deleting unconfirmed accounts", () => {
+  const DID = "did:plc:abcdefghijklmnopqrstuvwx";
+  const DAY = 86_400_000;
+  /** The PDS: getAccountInfo answers `account`; deleteAccount succeeds. */
+  const pdsWith = (account: Record<string, unknown> | null) =>
+    pds.mockImplementation(async (url: URL) => {
+      if (url.pathname.endsWith("getAccountInfo")) {
+        return account
+          ? new Response(JSON.stringify({ did: DID, handle: "newbie.foto-log.com", ...account }), { status: 200 })
+          : new Response(JSON.stringify({ error: "NotFound", message: "Account not found" }), { status: 400 });
+      }
+      return new Response(null, { status: 200 });
+    });
+  const del = (did = DID) => signed({ path: DELETE_PATH, did });
+
+  it("deletes an account still unconfirmed after a week", async () => {
+    pdsWith({ indexedAt: new Date(clock - 8 * DAY).toISOString() });
+    const res = await del();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ deleted: true });
+    const [infoUrl, infoInit] = pds.mock.calls[0] as [URL, RequestInit];
+    expect(infoUrl.href).toBe(`http://127.0.0.1:3000/xrpc/com.atproto.admin.getAccountInfo?did=${encodeURIComponent(DID)}`);
+    expect((infoInit.headers as Record<string, string>).authorization).toBe(`Basic ${Buffer.from("admin:admin-pw").toString("base64")}`);
+    const [deleteUrl, deleteInit] = pds.mock.calls[1] as [URL, RequestInit];
+    expect(deleteUrl.href).toBe("http://127.0.0.1:3000/xrpc/com.atproto.admin.deleteAccount");
+    expect(JSON.parse(deleteInit.body as string)).toEqual({ did: DID });
+  });
+
+  it("won't delete a confirmed account, a new one, or a missing one", async () => {
+    pdsWith({ indexedAt: new Date(clock - 30 * DAY).toISOString(), emailConfirmedAt: new Date(clock - 29 * DAY).toISOString() });
+    expect((await del()).status).toBe(409);
+    pdsWith({ indexedAt: new Date(clock - 6 * DAY).toISOString() });
+    expect((await del()).status).toBe(409);
+    pdsWith({});
+    expect((await del()).status).toBe(409);
+    pdsWith(null);
+    const missing = await del();
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "AccountNotFound" });
+    expect(pds.mock.calls.every(([url]) => !(url as URL).pathname.endsWith("deleteAccount"))).toBe(true);
+  });
+
+  it("needs a signed request with a DID, and doesn't mint codes", async () => {
+    pdsWith({ indexedAt: new Date(clock - 8 * DAY).toISOString() });
+    expect((await signed({ path: DELETE_PATH, did: DID, key: "wrong".repeat(10) })).status).toBe(401);
+    expect((await signed({ path: DELETE_PATH })).status).toBe(400);
+    expect((await del("did:plc:../../xrpc")).status).toBe(400);
+    expect(pds).not.toHaveBeenCalled();
+  });
+
+  it("reports whether an account's email is confirmed, changing nothing", async () => {
+    const status = async () => {
+      const res = await signed({ path: STATUS_PATH, did: DID });
+      return [res.status, await res.json()];
+    };
+    pdsWith({ indexedAt: new Date(clock - DAY).toISOString() });
+    expect(await status()).toEqual([200, { emailConfirmed: false }]);
+    pdsWith({ indexedAt: new Date(clock - DAY).toISOString(), emailConfirmedAt: new Date(clock).toISOString() });
+    expect(await status()).toEqual([200, { emailConfirmed: true }]);
+    pdsWith(null);
+    expect(await status()).toEqual([404, { error: "AccountNotFound" }]);
+    expect(pds.mock.calls.every(([url]) => (url as URL).pathname.endsWith("getAccountInfo"))).toBe(true);
+  });
+
+  it("holds to the delete limit when requests overlap", async () => {
+    server.close();
+    server = createServer(
+      inviteHandler({
+        key: () => KEY,
+        adminPassword: () => "admin-pw",
+        pdsUrl: "http://127.0.0.1:3000",
+        perHour: 30,
+        perDay: 200,
+        deletesPerDay: 1,
+        now: () => clock,
+        fetch: pds,
+        log: () => {},
+      }),
+    );
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    pds.mockImplementation(async (url: URL) => {
+      if (url.pathname.endsWith("getAccountInfo")) {
+        await gate;
+        return new Response(JSON.stringify({ did: DID, indexedAt: new Date(clock - 8 * DAY).toISOString() }), { status: 200 });
+      }
+      return new Response(null, { status: 200 });
+    });
+    const pending = [del(), del(), del()];
+    await new Promise((r) => setTimeout(r, 50));
+    finish();
+    const statuses = (await Promise.all(pending)).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 429, 429]);
+    expect(pds.mock.calls.filter(([url]) => (url as URL).pathname.endsWith("deleteAccount"))).toHaveLength(1);
+  });
+
+  it("limits deletes per day", async () => {
+    server.close();
+    server = createServer(
+      inviteHandler({
+        key: () => KEY,
+        adminPassword: () => "admin-pw",
+        pdsUrl: "http://127.0.0.1:3000",
+        perHour: 30,
+        perDay: 200,
+        deletesPerDay: 1,
+        now: () => clock,
+        fetch: pds,
+        log: () => {},
+      }),
+    );
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    pdsWith({ indexedAt: new Date(clock - 8 * DAY).toISOString() });
+    expect((await del()).status).toBe(200);
+    expect((await del()).status).toBe(429);
+    clock += DAY + 1;
+    pdsWith({ indexedAt: new Date(clock - 8 * DAY).toISOString() });
+    expect((await del()).status).toBe(200);
   });
 });
 

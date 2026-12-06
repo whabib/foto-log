@@ -283,6 +283,22 @@ export const pdsSignup = pgTable(
     did: text("did").primaryKey(),
     handle: text("handle").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * When the PDS confirmed the account's email. Null until then; a
+     * foto-log.com account can't sign in to foto-log until it's set, and is
+     * deleted if it isn't set within a week (lib/signup-confirm-server.ts).
+     */
+    emailConfirmedAt: timestamp("email_confirmed_at", { withTimezone: true }),
+    /** The address the confirmation code went to, kept only while unconfirmed (for the admin page). */
+    email: text("email"),
+    /**
+     * The account's PDS refresh token, encrypted, kept only while
+     * unconfirmed: sending a code, confirming and changing the email all need
+     * the account's own session, not the admin password.
+     */
+    session: text("session"),
+    /** When the last confirmation email was sent, to space out resends. */
+    confirmationSentAt: timestamp("confirmation_sent_at", { withTimezone: true }),
   },
   (t) => [index("pds_signup_created_at_idx").on(t.createdAt)],
 );

@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { BanError, banMember, unbanMember } from "@/lib/bans-server";
 import { log } from "@/lib/log";
 import type { SignupChange } from "@/lib/signup";
+import { resendConfirmation } from "@/lib/signup-confirm-server";
 import { changeSignupSettings } from "@/lib/signup-server";
 
 export type MemberChange = "ban" | "unban" | "make-admin" | "remove-admin";
@@ -46,4 +47,14 @@ export async function changeSignup(change: SignupChange): Promise<ChangeResult> 
   }
   revalidatePath("/admin");
   return { ok: true };
+}
+
+/** Admins only: has the PDS send another confirmation code to an unconfirmed sign-up. */
+export async function resendConfirmationEmail(did: string): Promise<ChangeResult> {
+  const user = await getCurrentUser();
+  if (!user || !(await isAdmin(user.did))) return { ok: false, message: "Only admins can do that." };
+  if (typeof did !== "string" || !did.startsWith("did:")) return { ok: false, message: "That isn't an account." };
+  const r = await resendConfirmation(did);
+  if (r.ok) log.info("An admin resent a confirmation email", { by: user.did, did });
+  return r;
 }

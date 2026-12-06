@@ -3,10 +3,14 @@ import {
   applySignupChange,
   capFor,
   DEFAULT_SETTINGS,
+  emailError,
+  normalizeConfirmationCode,
+  resendWait,
   signupDay,
   signupDayStart,
   signupGate,
   signupInputErrors,
+  unconfirmedDeadline,
 } from "./signup";
 
 describe("sign-up day (New York)", () => {
@@ -64,5 +68,31 @@ describe("signupInputErrors", () => {
     expect(signupInputErrors("nope", "correct horse", "correct horse").email).toBeDefined();
     expect(signupInputErrors("a@example.com", "short", "short").password).toBeDefined();
     expect(signupInputErrors("a@example.com", "correct horse", "correct hors").confirm).toBeDefined();
+  });
+});
+
+describe("email confirmation", () => {
+  it("forgives case, spaces and a missing hyphen in the code", () => {
+    expect(normalizeConfirmationCode("abcde-12345")).toBe("ABCDE-12345");
+    expect(normalizeConfirmationCode(" ABCDE 12345 ")).toBe("ABCDE-12345");
+    expect(normalizeConfirmationCode("abcde12345")).toBe("ABCDE-12345");
+    expect(normalizeConfirmationCode("abcd-1234")).toBeNull();
+    expect(normalizeConfirmationCode("abcde-1234!")).toBeNull();
+  });
+
+  it("allows a new code a minute after the last", () => {
+    const sent = new Date("2026-12-06T19:00:00Z");
+    expect(resendWait(null)).toBe(0);
+    expect(resendWait(sent, new Date("2026-12-06T19:00:20Z"))).toBe(40);
+    expect(resendWait(sent, new Date("2026-12-06T19:01:00Z"))).toBe(0);
+  });
+
+  it("gives an unconfirmed account a week", () => {
+    expect(unconfirmedDeadline(new Date("2026-12-06T19:00:00Z")).toISOString()).toBe("2026-12-13T19:00:00.000Z");
+  });
+
+  it("checks a changed address like the sign-up form", () => {
+    expect(emailError("maria@example.com")).toBeNull();
+    expect(emailError("maria@")).toBe("Enter a valid email address.");
   });
 });
