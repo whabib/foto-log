@@ -85,8 +85,9 @@ export default function ProfileForm({
       setSaved({ ...values });
       setSavedPrimary(primary);
       if (about) setLastAbout(about);
-      router.refresh();
     }
+    // Show the saved photo, even if the rest didn't save.
+    if (result.status === "saved" || photo.kind !== "none") router.refresh();
     setShowSaved(result.status === "saved");
     return result;
   }, { status: "idle" });

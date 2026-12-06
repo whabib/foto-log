@@ -57,9 +57,9 @@ export async function shownAvatars(
       if (mine) return mine;
       const fallback = known?.has(did) ? (known.get(did) ?? null) : (await blueskyProfile(did)).avatar;
       if (!fallback) return null;
-      // Accounts on foto-log's own PDS get no fallback.
+      // Accounts on foto-log's own PDS get no fallback, so it's shown only once the host is known.
       const actor = await resolveActor(did).catch(() => null);
-      return actor && isFotoLogPds(actor.pds) ? null : fallback;
+      return actor && !isFotoLogPds(actor.pds) ? fallback : null;
     }),
   );
   return new Map(unique.map((did, i) => [did, avatars[i]]));

@@ -70,7 +70,7 @@ Images a member uploads to customize their fotolog page live in a `com.foto-log.
   - `getMemberImages()` reads the record from the member's PDS, cached for a minute.
   - `setMemberImage()` uploads a blob and sets one field, or clears it, and/or sets `wallpaperMode`. It keeps the other fields and uses `swapRecord` so concurrent changes don't overwrite each other.
 - `setMemberAbout()` sets `aboutMe`, or clears it to use the profile's bio (`hideBio` to show nothing). Both setters share `changeProfileRecord()`.
-- `member.avatar_cid` keeps a copy of the profile photo's CID, updated on each save and each read of the record, so lists of members (the directory, guestbooks, account switcher) don't read every member's record.
+- `member.avatar_cid` keeps a copy of the profile photo's CID, updated on each save and each read of the record (`member.avatar_as_of` keeps an older read from overwriting a newer save; a read error other than RecordNotFound leaves it alone), so lists of members (the directory, guestbooks, account switcher) don't read every member's record.
 - Images are served from the Bluesky CDN, like photos (`memberImageUrl`).
 
 ## Profile photo and About Me

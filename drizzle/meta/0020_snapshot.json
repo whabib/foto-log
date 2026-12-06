@@ -1,5 +1,5 @@
 {
-  "id": "61eb174c-460a-49ac-a10e-b2a7953f66a4",
+  "id": "349b9724-e8fa-4bf2-abcc-5e557271aec9",
   "prevId": "e28f9d60-c8e9-47b9-a689-e75e4e33ad62",
   "version": "7",
   "dialect": "postgresql",
@@ -425,6 +425,12 @@
         "avatar_cid": {
           "name": "avatar_cid",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "avatar_as_of": {
+          "name": "avatar_as_of",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }

@@ -23,15 +23,29 @@ const cache = new TtlCache<string, MemberImages>(60_000, 5000);
 
 /**
  * Keeps member.avatar_cid, the copy of the profile photo that lists of
- * members use, in step with the record. Only touches members' rows.
+ * members use, in step with the record. Only touches members' rows. `asOf`
+ * orders the copies: the record's updatedAt, or for a missing record when
+ * the read began, so a slow read can't undo a newer save.
  */
-async function mirrorAvatar(did: string, cid: string | null): Promise<void> {
+async function mirrorAvatar(did: string, cid: string | null, asOf: Date): Promise<void> {
   try {
     const pool = await getPool();
-    await pool.query(`UPDATE member SET avatar_cid = $2 WHERE did = $1 AND avatar_cid IS DISTINCT FROM $2`, [did, cid]);
+    await pool.query(
+      `UPDATE member SET avatar_cid = $2, avatar_as_of = $3
+       WHERE did = $1 AND (avatar_as_of IS NULL OR avatar_as_of < $3)`,
+      [did, cid, asOf],
+    );
   } catch (err) {
     log.warn("Couldn't save a member's profile photo for lists", { did, err });
   }
+}
+
+/** A record's updatedAt as a Date, or null if it isn't a valid datetime. */
+function recordTime(value: unknown): Date | null {
+  const at = (value as { updatedAt?: unknown } | null)?.updatedAt;
+  if (typeof at !== "string") return null;
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 /** Reads a member's page images and About Me from their own repo. None if unset, unreadable or invalid. */
@@ -47,24 +61,33 @@ export async function getMemberImages(actor: Actor, opts: { fresh?: boolean } = 
     u.searchParams.set("rkey", PROFILE_RKEY);
     return u;
   };
+  const started = new Date();
   let images = NO_MEMBER_IMAGES;
+  // When to date the list copy of the photo; null leaves it alone.
+  let asOf: Date | null = null;
   try {
     const { res } = await fetchFromRepo(actor, url);
     if (res.ok) {
       const body = (await res.json()) as { value: unknown };
       const { jsonToLex } = await import("@atproto/lexicon");
       images = memberImagesFromRecord(jsonToLex(body.value));
-    } else if (res.status !== 400) {
-      // 400 is RecordNotFound: the member hasn't set any images.
-      log.warn("Couldn't read member profile record", { did: actor.did, status: res.status });
-      return NO_MEMBER_IMAGES;
+      asOf = recordTime(body.value);
+    } else {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      if (res.status !== 400 || body?.error !== "RecordNotFound") {
+        // Anything but "no record" (a deactivated account, say) says nothing about the photo.
+        log.warn("Couldn't read member profile record", { did: actor.did, status: res.status });
+        return NO_MEMBER_IMAGES;
+      }
+      // The member hasn't set anything.
+      asOf = started;
     }
   } catch (err) {
     log.warn("Couldn't read member profile record", { did: actor.did, err });
     return NO_MEMBER_IMAGES;
   }
   cache.set(actor.did, images);
-  await mirrorAvatar(actor.did, images.avatar?.cid ?? null);
+  if (asOf) await mirrorAvatar(actor.did, images.avatar?.cid ?? null, asOf);
   return images;
 }
 
@@ -183,7 +206,8 @@ async function changeProfileRecord(
       }
       const next: Record<string, unknown> = { ...current, $type: PROFILE_COLLECTION };
       apply(next);
-      next.updatedAt = new Date().toISOString();
+      const updatedAt = new Date();
+      next.updatedAt = updatedAt.toISOString();
       try {
         await agent.com.atproto.repo.putRecord({
           repo: user.did,
@@ -197,7 +221,7 @@ async function changeProfileRecord(
         throw err;
       }
       cache.delete(user.did);
-      await mirrorAvatar(user.did, avatarCidOf(next.avatar));
+      await mirrorAvatar(user.did, avatarCidOf(next.avatar), updatedAt);
       return;
     }
   } catch (err) {

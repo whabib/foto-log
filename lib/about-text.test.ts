@@ -11,7 +11,7 @@ describe("renderAboutMe", () => {
 
   it("shows raw HTML as text", () => {
     const html = renderAboutMe('<script>alert(1)</script>\n\nhi <img src=x onerror="alert(1)"> <b>bold</b>');
-    expect(html).not.toMatch(/<script|<img|<b>/);
+    expect(html).not.toMatch(/<script|<img|<b>/i);
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
   });
