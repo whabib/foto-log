@@ -36,7 +36,7 @@ Local dev needs no secrets. Sign-in uses an ATProto loopback OAuth client, so yo
 
 Migrations in `drizzle/` run automatically when the server starts. After changing `lib/db/schema.ts`, run `npm run db:generate` to add a migration.
 
-The home page lists photos from the index, which Cloud Scheduler fills in production. Nothing calls it locally, so to pull in recent posts (and expire week-old unconfirmed sign-ups), run a tick by hand:
+The home page lists photos from the index. It only holds photos by members of your local database, which starts empty: production's members aren't copied. Signing in locally makes you a member and copies your own photos in, so sign in with an account that has foto-log photos, or post one locally. In production, Cloud Scheduler also runs an index tick every 3 minutes to pick up members' new posts from Jetstream and backfill their photos. Nothing calls it locally, so to do that (and expire week-old unconfirmed sign-ups), run a tick by hand:
 
 ```sh
 curl -X POST -H "Authorization: Bearer dev-index-tick" http://127.0.0.1:3000/api/index-tick
