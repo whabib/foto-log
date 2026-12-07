@@ -279,7 +279,8 @@ const CURSOR_REWIND_US = 10 * 1_000_000;
  * Reads foto-log photo changes from Jetstream since the saved cursor and
  * applies them to the index, then saves the new cursor. Stops once it
  * reaches the present, goes quiet, or runs out of time. If an instance
- * can't be reached, or sends nothing, tries the next one.
+ * can't be reached, or stops before getting past the saved cursor, tries
+ * the next one.
  */
 async function catchUp(): Promise<CatchUpResult> {
   const startUs = Date.now() * 1000;
@@ -364,14 +365,23 @@ async function catchUp(): Promise<CatchUpResult> {
     const timeLeft = deadlineAt - Date.now();
     if (timeLeft <= 0) break;
     host = new URL(base).host;
-    const from = Math.max(1, cursor - CURSOR_REWIND_US);
+    const before = cursor;
+    const from = Math.max(1, before - CURSOR_REWIND_US);
     const outcome = await readFrom(base, from, timeLeft);
     await queue;
     stoppedBy = outcome.stoppedBy;
-    // The stream always carries posts, so an instance that sends nothing at all is down or stalled.
-    const nothing = outcome.received === 0 && (stoppedBy === "error" || stoppedBy === "quiet");
-    if (failed || !nothing) break;
-    log.warn("Jetstream instance sent nothing; trying the next one", { host, stoppedBy });
+    if (failed) break;
+    // The stream always carries posts, so an instance that stops without
+    // getting past the saved cursor is down or stalled. Replaying the rewind
+    // window and then going silent counts: on 2026-12-07 jetstream2.us-east
+    // did that for hours, and every run stopped there.
+    const stalled = cursor <= before && (stoppedBy === "error" || stoppedBy === "quiet");
+    if (!stalled) break;
+    log.warn("Jetstream instance stalled before the saved cursor; trying the next one", {
+      host,
+      stoppedBy,
+      received: outcome.received,
+    });
   }
 
   // Saved only up to the last event applied, so the next run picks up from there.
