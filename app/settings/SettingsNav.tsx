@@ -8,8 +8,8 @@ export default function SettingsNav() {
   const pathname = usePathname();
   const pages = [
     { href: "/settings", label: "Profile" },
-    { href: "/settings/group", label: "Group Management" },
     { href: "/settings/customize", label: "Member Page Customization" },
+    { href: "/settings/group", label: "Group Management" },
     { href: "/settings/delete", label: "Delete Account" },
   ];
   return (
