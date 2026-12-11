@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { secret } from "@/lib/config";
 import { indexTick } from "@/lib/photo-index-server";
 import { log } from "@/lib/log";
+import { pruneSentNotifications } from "@/lib/notify/consume-server";
 import { expireUnconfirmedSignups } from "@/lib/signup-confirm-server";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,8 @@ const MAX_LAG_SECONDS = 15 * 60;
  * Runs the photo indexer once: catches up from Jetstream and backfills a
  * few members. Called every 3 minutes by Cloud Scheduler with the
  * INDEX_TICK_SECRET bearer token (docs/infra.md). Each run also deletes
- * foto-log.com accounts that didn't confirm their email within a week.
+ * foto-log.com accounts that didn't confirm their email within a week, and
+ * notification_sent rows over 30 days old.
  */
 export async function POST(request: Request) {
   if (!authorized(request.headers.get("authorization"))) {
@@ -35,6 +37,12 @@ export async function POST(request: Request) {
     if (expired.deleted || expired.confirmed || expired.failed) log.info("Expired unconfirmed sign-ups", expired);
   } catch (err) {
     log.error("Couldn't expire unconfirmed sign-ups", { err });
+  }
+  try {
+    const pruned = await pruneSentNotifications();
+    if (pruned) log.info("Pruned old sent notifications", { pruned });
+  } catch (err) {
+    log.error("Couldn't prune sent notifications", { err });
   }
   try {
     const result = await indexTick();
