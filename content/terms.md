@@ -16,6 +16,8 @@ You're responsible for what you post. Only post content you have the right to sh
 
 Foto-log is built on the AT Protocol, an open network. Your photos and posts aren't locked inside Foto-log: they're saved as records in your own account on your AT Protocol host (your "PDS", or personal data server). That might be Foto-log's server, pds.foto-log.com, or another host such as Bluesky's.
 
+One exception: photos you post to a group's fotolog are saved in the group's account, not yours, so they stay with the group and don't move with your account.
+
 That means:
 
 - **Your content will continue to exist even if Foto-log shuts down.** It lives on your AT Protocol host, not just on foto-log.com.

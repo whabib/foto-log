@@ -16,7 +16,8 @@ Foto-log is a place to post one photo a day, built on the open AT Protocol. This
 
 Foto-log is built on the AT Protocol, an open network. Some of what you post is public by design, the same way a public website is:
 
-- **Public:** your photos, captions, your fotolog page (its title, colors, location if you add one, and about text), your friends list, guestbook entries and group posts. These are saved as records in your account's repository, which anyone on the AT Protocol network can read, including other apps. Please don't post anything there you want to keep private.
+- **Public:** your photos, captions, your fotolog page (its title, colors, location if you add one, and about text), your friends list, guestbook entries and the photos you post to groups. Anyone can see these on Foto-log. Please don't post anything you want to keep private.
+- **Where public content is stored:** your photos, captions, about text, friends list and guestbook entries are saved as records in your own account's repository, which anyone on the AT Protocol network can read, including other apps, and which moves with your account. Your page's title, colors and location are settings stored only in Foto-log's database. Photos you post to a group are saved in the group's account, not yours.
 - **Private:** your email address, password, phone number (if you give us one), and the other account details described below. These are never shown on your page or published to the network.
 
 ## What we collect
@@ -71,7 +72,15 @@ That's it. We never sell your information or share it for anyone's marketing.
 
 ## How long we keep it
 
-We keep your account information for as long as you have an account. When you delete your Fotolog, we remove your pages and our copies of your records from Foto-log. If you delete your pds.foto-log.com account, the account and everything in it is deleted from our server. Backups and logs are deleted on a rolling schedule after that. Copies that other apps on the AT Protocol network made of your public posts are held by those apps, not by us.
+We keep your account information for as long as you have an account. When you delete your Fotolog, we remove your pages, your page settings and our copies of your records from Foto-log. If you delete your pds.foto-log.com account, the account and everything in it is deleted from our server. Backups and logs are deleted on a rolling schedule after that. Copies that other apps on the AT Protocol network made of your public posts are held by those apps, not by us.
+
+A few small records stay after you delete, for these purposes only:
+
+- **A closed-account record:** your account's identifier (DID), your former Fotolog name and the date you deleted. It holds your Fotolog name for 90 days so that only you can take it back by signing in again. If you also delete your pds.foto-log.com account, the name is cleared from this record.
+- **A sign-up record,** for accounts made on pds.foto-log.com: the account's identifier, its handle and the date it was made, used to enforce sign-up limits. Your email address is removed from this record as soon as you confirm it.
+- **Bans:** if an account was banned, the account's identifier, the date and the reason, so the ban stays in effect.
+
+None of these records contains your email address, phone number or photos.
 
 ## Your choices and rights
 
