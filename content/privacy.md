@@ -1,6 +1,6 @@
 # Privacy Policy
 
-*Last updated: December 10, 2026*
+*Last updated: December 11, 2026*
 
 Foto-log is a place to post one photo a day, built on the open AT Protocol. This policy explains what we collect, why, and what we will never do with it. The short version: we collect as little as we can, we use it only to run Foto-log, and **we do not sell your personal information, and we do not share it with anyone for their advertising or marketing.**
 
@@ -33,6 +33,7 @@ Foto-log is built on the AT Protocol, an open network. Some of what you post is 
 **For everyone who uses Foto-log:**
 
 - **The content you post,** which lives in your own account. We keep a copy of your photo list, page settings, friends and similar records so that pages load quickly.
+- **Notification addresses, if you turn notifications on.** In Settings → Notifications you can give us an email address and a US mobile number to get notifications at, such as when a friend uploads a photo or someone comments on yours. We store them encrypted, along with which notifications you turned on and a 30-day record of what we sent you (so nothing is sent twice and no more than 10 a day). We use them only to send the notifications you asked for and the codes that confirm them.
 - **Sign-in cookies.** We use a few strictly necessary cookies to keep you signed in and to finish steps like sign-up confirmation. They aren't used for tracking or advertising.
 - **View counts.** We count how many times photos are viewed each hour, to show lists like "Most Viewed Fotologs Today". These counts aren't tied to who viewed them.
 - **Abuse protection.** To limit sign-up spam we keep a one-way, keyed hash of your IP address for a short time. We don't store the IP address itself for this.
@@ -53,11 +54,11 @@ We don't use your information to build advertising profiles, and we don't sell o
 
 ## Text messages (SMS)
 
-If you give us your phone number and agree to receive text messages, we use your number only to send the messages you asked for, such as verification codes and account notices. We send them through a messaging provider that processes your number only to deliver our messages.
+If you give us your mobile number and agree to receive text messages, we use your number only to send the messages you asked for: the code that confirms your number, the notifications you turn on in Settings → Notifications (such as "Your friend uploaded a photo"), and account notices. We never send marketing texts. Message frequency varies with the notifications you choose, up to 10 a day for each kind. We send them through a messaging provider (Twilio) that processes your number only to deliver our messages.
 
-**We do not sell or share your SMS opt-in data or personal information with third parties for marketing purposes.** Your phone number and consent records are not shared with anyone except the providers who deliver our messages for us, and only for that purpose.
+**Mobile numbers and SMS consent are not shared with third parties or affiliates for marketing or promotional purposes.** We do not sell or share your SMS opt-in data or personal information with third parties for marketing purposes. Your phone number and consent records are not shared with anyone except the providers who deliver our messages for us, and only for that purpose.
 
-You can opt out at any time by replying **STOP**. Reply **HELP** for help. Message and data rates may apply. See the SMS Terms in our [Terms of Service](/terms#sms-terms) for details.
+You can opt out at any time by replying **STOP** to any message; we'll record it and stop texting you. Reply **START** to turn texts back on, or **HELP** for help. You can also remove your number in Settings → Notifications. Message and data rates may apply. See the SMS Terms in our [Terms of Service](/terms#sms-terms) for details.
 
 ## Who we share it with
 
@@ -72,7 +73,7 @@ That's it. We never sell your information or share it for anyone's marketing.
 
 ## How long we keep it
 
-We keep your account information for as long as you have an account. When you delete your Fotolog, we remove your pages, your page settings and our copies of your records from Foto-log. If you delete your pds.foto-log.com account, the account and everything in it is deleted from our server. Backups and logs are deleted on a rolling schedule after that. Copies that other apps on the AT Protocol network made of your public posts are held by those apps, not by us.
+We keep your account information for as long as you have an account. When you delete your Fotolog, we remove your pages, your page settings, your notification addresses and settings, and our copies of your records from Foto-log. If you delete your pds.foto-log.com account, the account and everything in it is deleted from our server. Backups and logs are deleted on a rolling schedule after that. Copies that other apps on the AT Protocol network made of your public posts are held by those apps, not by us.
 
 A few small records stay after you delete, for these purposes only:
 
@@ -89,7 +90,7 @@ You're in control of your information:
 - **See and change it.** Your posts are in your own account, and you can edit your page in Settings at any time.
 - **Take it with you.** Your account isn't locked to Foto-log. You can [move your account](/faq#move-account) to another AT Protocol server whenever you want, and take your photos, posts and friends with you.
 - **Delete it.** Go to Settings → Delete to delete your Fotolog, and, for a pds.foto-log.com account, the account itself.
-- **Stop text messages.** Reply STOP to any message.
+- **Stop notifications.** Reply STOP to any text, use the unsubscribe link in any notification email, or turn them off in Settings → Notifications.
 - **Ask us.** You can ask us what information we hold about you, or ask us to correct or delete it, by emailing us at the address below. We'll respond within 30 days and won't treat you differently for asking.
 
 These rights apply to everyone, wherever you live.

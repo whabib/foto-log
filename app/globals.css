@@ -2472,3 +2472,81 @@ body:has(.member-theme) .account-menu li button:hover {
     border-left: none;
   }
 }
+
+/* Settings → Notifications: channels, then the table of what goes where. */
+.notification-settings h3 {
+  margin: 8px 0 -8px;
+  font-size: 1.0625rem;
+}
+
+.channel-settings h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.channel-settings p {
+  margin: 0;
+}
+
+.channel-settings .settings-form {
+  margin-top: 4px;
+}
+
+.settings-form input[type="email"],
+.settings-form input[type="tel"],
+.settings-form input.code-input {
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  width: 100%;
+  max-width: 22em;
+}
+
+.settings-form input.code-input {
+  max-width: 8em;
+  letter-spacing: 0.15em;
+}
+
+.channel-actions {
+  display: flex;
+  gap: 16px;
+}
+
+.channel-ok {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.sms-consent {
+  max-width: 40em;
+}
+
+.notification-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.notification-table th,
+.notification-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+
+.notification-table th[scope="row"] {
+  text-align: left;
+  font-weight: 400;
+}
+
+.notification-table thead th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.notification-table input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}

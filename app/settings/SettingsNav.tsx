@@ -9,6 +9,7 @@ export default function SettingsNav() {
   const pages = [
     { href: "/settings", label: "Profile" },
     { href: "/settings/customize", label: "Member Page Customization" },
+    { href: "/settings/notifications", label: "Notifications" },
     { href: "/settings/group", label: "Group Management" },
     { href: "/settings/delete", label: "Delete Account" },
   ];
