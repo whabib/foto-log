@@ -60,6 +60,10 @@ async function readFriends(owner: Actor): Promise<{ friends: FriendEntry[]; comp
   const { jsonToLex } = await import("@atproto/lexicon");
   const friends: FriendEntry[] = [];
   let cursor: string | undefined;
+  // Set once the last page is read. A list longer than MAX_LIST_PAGES pages
+  // (written by another app) stops short: not complete, so not cached or
+  // reconciled.
+  let complete = false;
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const url = (pds: URL) => {
       const u = new URL("/xrpc/com.atproto.repo.listRecords", pds);
@@ -88,8 +92,15 @@ async function readFriends(owner: Actor): Promise<{ friends: FriendEntry[]; comp
       const entry = friendEntryFromRecord(r.uri.split("/").pop() ?? "", jsonToLex(r.value));
       if (entry && entry.did !== actor.did) friends.push(entry);
     }
-    if (records.length === 0 || !body.cursor || body.cursor === cursor) break;
+    if (records.length === 0 || !body.cursor || body.cursor === cursor) {
+      complete = true;
+      break;
+    }
     cursor = body.cursor;
+  }
+  if (!complete) {
+    log.warn("Friends/Favorites list is longer than foto-log reads", { did: actor.did, pages: MAX_LIST_PAGES });
+    return { friends, complete: false };
   }
   listCache.set(
     actor.did,
@@ -264,6 +275,8 @@ export async function addFriend(user: CurrentUser, did: string, opts: { starter?
     );
   }
   const agent = await agentFor(user.did);
+  // When the record was written now; null if it was already there, with its own date.
+  let addedAt: Date | null = null;
   await writeList(user, did, async () => {
     try {
       // swapRecord: null only writes if the record doesn't exist yet.
@@ -274,11 +287,12 @@ export async function addFriend(user: CurrentUser, did: string, opts: { starter?
         swapRecord: null,
         record: { $type: FRIEND_COLLECTION, subject: did, createdAt: new Date().toISOString() },
       });
+      addedAt = new Date();
     } catch (err) {
       if (errorName(err) !== "InvalidSwap") throw err; // already on the list
     }
   });
-  await keepIndexed(() => indexFriend(user.did, did, new Date()), { owner: user.did, subject: did });
+  await keepIndexed(() => indexFriend(user.did, did, addedAt), { owner: user.did, subject: did });
 }
 
 /** Removes `did` from `user`'s Friends/Favorites. */
@@ -339,24 +353,45 @@ async function keepIndexed(update: () => Promise<void>, ctx: { owner: string; su
 }
 
 /**
+ * Runs `fn` while no other change to `ownerDid`'s rows in friend_index
+ * runs, on any instance. A backfill holds it from reading the list to
+ * writing it, so a remove that lands meanwhile waits and is applied after
+ * it, rather than being undone by the backfill's older read.
+ */
+function withFriendLock<T>(ownerDid: string, fn: () => Promise<T>): Promise<T> {
+  return withLock(`friend-index:${ownerDid}`, fn);
+}
+
+/**
  * Records that `subjectDid` is on `ownerDid`'s list, if `ownerDid` is a
  * member. A member who deleted their foto-log isn't one, so a late
- * Jetstream event or backfill can't index their list again. Already
- * indexed: keeps the row and marks it seen now.
+ * Jetstream event or backfill can't index their list again. `createdAt` is
+ * the record's; null when it isn't known, which keeps an indexed row's date
+ * (or uses now for a new row).
  */
-export async function indexFriend(ownerDid: string, subjectDid: string, createdAt: Date): Promise<void> {
+export async function indexFriend(ownerDid: string, subjectDid: string, createdAt: Date | null): Promise<void> {
+  await withFriendLock(ownerDid, () => writeFriendRow(ownerDid, subjectDid, createdAt));
+}
+
+async function writeFriendRow(ownerDid: string, subjectDid: string, createdAt: Date | null): Promise<void> {
   const db = await getDb();
   await db.execute(sql`
     INSERT INTO ${friendIndex} (owner_did, subject_did, created_at, indexed_at)
-    SELECT ${ownerDid}, ${subjectDid}, ${createdAt}, now()
+    SELECT ${ownerDid}, ${subjectDid}, COALESCE(${createdAt}::timestamptz, now()), now()
     WHERE EXISTS (SELECT 1 FROM ${member} WHERE ${member.did} = ${ownerDid} FOR SHARE)
-    ON CONFLICT (owner_did, subject_did) DO UPDATE SET indexed_at = excluded.indexed_at`);
+    ON CONFLICT (owner_did, subject_did) DO UPDATE SET
+      indexed_at = excluded.indexed_at,
+      created_at = COALESCE(${createdAt}::timestamptz, ${friendIndex.createdAt})`);
 }
 
 /** Records that `subjectDid` is no longer on `ownerDid`'s list. */
 export async function unindexFriend(ownerDid: string, subjectDid: string): Promise<void> {
-  const db = await getDb();
-  await db.delete(friendIndex).where(and(eq(friendIndex.ownerDid, ownerDid), eq(friendIndex.subjectDid, subjectDid)));
+  await withFriendLock(ownerDid, async () => {
+    const db = await getDb();
+    await db
+      .delete(friendIndex)
+      .where(and(eq(friendIndex.ownerDid, ownerDid), eq(friendIndex.subjectDid, subjectDid)));
+  });
 }
 
 /**
@@ -369,17 +404,19 @@ export async function backfillFriends(did: string): Promise<boolean> {
   const actor = await resolveActor(did);
   if (!actor) return false;
   const db = await getDb();
-  // Rows written after this (by an add, a remove or Jetstream while the read
-  // runs) are newer than the read, so reconciling leaves them alone.
-  const [{ readStart }] = (await db.execute<{ readStart: string | Date }>(sql`SELECT now() AS "readStart"`)).rows;
-  const { friends, complete } = await readFriends(actor);
-  if (!complete) return false;
-  for (const f of friends) await indexFriend(did, f.did, f.createdAt);
-  await db
-    .delete(friendIndex)
-    .where(and(eq(friendIndex.ownerDid, did), lt(friendIndex.indexedAt, new Date(readStart))));
-  await db.update(member).set({ friendsIndexedAt: new Date() }).where(eq(member.did, did));
-  return true;
+  // Adds and removes (foto-log's and Jetstream's) wait until this is done,
+  // so none lands between reading the list and writing what was read.
+  return withFriendLock(did, async () => {
+    const [{ readStart }] = (await db.execute<{ readStart: string | Date }>(sql`SELECT now() AS "readStart"`)).rows;
+    const { friends, complete } = await readFriends(actor);
+    if (!complete) return false;
+    for (const f of friends) await writeFriendRow(did, f.did, f.createdAt);
+    await db
+      .delete(friendIndex)
+      .where(and(eq(friendIndex.ownerDid, did), lt(friendIndex.indexedAt, new Date(readStart))));
+    await db.update(member).set({ friendsIndexedAt: new Date() }).where(eq(member.did, did));
+    return true;
+  });
 }
 
 /** The most members the reverse list shows, newest additions first. */
