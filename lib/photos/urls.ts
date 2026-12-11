@@ -122,3 +122,8 @@ export function photoCalendarPath(actor: MemberRef, at: { month?: string; week?:
 export function friendsPath(actor: MemberRef): string {
   return `${memberPath(actor)}/friends`;
 }
+
+/** The page listing who has `actor` on their Friends/Favorites. */
+export function friendOfPath(actor: MemberRef): string {
+  return `${memberPath(actor)}/friend-of`;
+}

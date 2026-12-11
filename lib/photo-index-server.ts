@@ -3,9 +3,12 @@ import { isValidRecordKey } from "@atproto/syntax";
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { getDb, withTryLock } from "@/lib/db";
 import { appState, bannedMember, deletedPost, member, photoIndex } from "@/lib/db/schema";
+import { friendEntryFromRecord } from "@/lib/friends";
+import { backfillFriends, indexFriend, unindexFriend } from "@/lib/friends-server";
 import { resolveActor } from "@/lib/identity";
 import {
   eventTimeUs,
+  friendChange,
   identityChange,
   jetstreamBases,
   jetstreamUrl,
@@ -70,6 +73,19 @@ async function applyPut(did: string, rkey: string, cid: string, json: unknown): 
   await indexPhoto(did, rkey, cid, record);
 }
 
+/** Indexes a Friends/Favorites record seen on Jetstream if it's valid, or removes it if it isn't anymore. */
+async function applyFriendPut(did: string, rkey: string, json: unknown): Promise<void> {
+  const { jsonToLex } = await import("@atproto/lexicon");
+  let entry = null;
+  try {
+    entry = friendEntryFromRecord(rkey, jsonToLex(json));
+  } catch {
+    // Not valid lexicon JSON: treated like an invalid record.
+  }
+  if (entry && entry.did !== did) await indexFriend(did, entry.did, entry.createdAt);
+  else await unindexFriend(did, rkey);
+}
+
 /** Most listRecords pages (of 100) to read in one backfill: decades of daily photos. */
 const MAX_BACKFILL_PAGES = 200;
 
@@ -117,6 +133,9 @@ export async function backfillMember(did: string): Promise<boolean> {
     log.warn("Backfill stopped at its page limit", { did, pages: MAX_BACKFILL_PAGES });
   }
   await db.update(member).set({ backfilledAt: new Date(), handle: actor.handle }).where(eq(member.did, did));
+  // The list too, so the weekly refresh catches missed list changes. Its own
+  // failure leaves friends_indexed_at alone, and a later tick retries it.
+  await backfillFriends(did).catch((err) => log.warn("Couldn't backfill a member's Friends/Favorites", { did, err }));
   return true;
 }
 
@@ -331,6 +350,9 @@ async function catchUp(): Promise<CatchUpResult> {
         events++;
         const t = eventTimeUs(event);
         const change = photoChange(event);
+        // Only members' lists: anyone else's would be dropped by indexFriend anyway.
+        const listChange = friendChange(event);
+        const memberListChange = listChange && members.has(listChange.did) ? listChange : null;
         const deleted = postDelete(event);
         const deletedByMember = deleted && members.has(deleted.did) ? deleted : null;
         const handleChange = identityChange(event);
@@ -342,6 +364,11 @@ async function catchUp(): Promise<CatchUpResult> {
               changes++;
               if (change.kind === "delete") await unindexPhoto(change.did, change.rkey);
               else await applyPut(change.did, change.rkey, change.cid, change.record);
+            }
+            if (memberListChange) {
+              changes++;
+              if (memberListChange.kind === "delete") await unindexFriend(memberListChange.did, memberListChange.rkey);
+              else await applyFriendPut(memberListChange.did, memberListChange.rkey, memberListChange.record);
             }
             if (deletedByMember) {
               changes++;
@@ -422,6 +449,12 @@ async function deletePhotosOfDeletedPosts(): Promise<number> {
 /** Members whose photos haven't been copied into the index yet, a few per tick. */
 const BACKFILLS_PER_TICK = 5;
 /**
+ * Members whose Friends/Favorites lists haven't been copied into
+ * friend_index yet, a few per tick. A list is at most 25 listRecords pages,
+ * and most are one.
+ */
+const FRIEND_BACKFILLS_PER_TICK = 10;
+/**
  * Members whose last backfill is older than this get one again, one per
  * tick when no new members are waiting. A safety net for changes Jetstream
  * missed, such as while the indexer was down longer than Jetstream keeps
@@ -429,7 +462,7 @@ const BACKFILLS_PER_TICK = 5;
  */
 const REFRESH_AFTER_DAYS = 7;
 
-async function backfillPending(): Promise<{ backfilled: number; refreshed: number }> {
+async function backfillPending(): Promise<{ backfilled: number; refreshed: number; friendLists: number }> {
   const db = await getDb();
   // In random order, so members whose repos can't be read don't hold up the rest.
   const pending = await db
@@ -454,23 +487,39 @@ async function backfillPending(): Promise<{ backfilled: number; refreshed: numbe
       if (await backfillMember(did).catch(() => false)) refreshed++;
     }
   }
-  return { backfilled, refreshed };
+  // Lists not indexed yet: members from before friend_index, and any whose
+  // backfill couldn't read their list.
+  const lists = await db
+    .select({ did: member.did })
+    .from(member)
+    .where(isNull(member.friendsIndexedAt))
+    .orderBy(sql`random()`)
+    .limit(FRIEND_BACKFILLS_PER_TICK);
+  let friendLists = 0;
+  for (const { did } of lists) {
+    const done = await backfillFriends(did).catch((err) => {
+      log.warn("Couldn't backfill a member's Friends/Favorites", { did, err });
+      return false;
+    });
+    if (done) friendLists++;
+  }
+  return { backfilled, refreshed, friendLists };
 }
 
 /**
  * One run of the indexer: Jetstream catch-up, then deleting photos whose
  * Bluesky posts were deleted, then a few pending member backfills (or one
- * refresh of a member backfilled long ago). Returns null if another
+ * refresh of a member backfilled long ago) and Friends/Favorites list backfills. Returns null if another
  * instance is already running it.
  */
 export async function indexTick(): Promise<
-  { catchUp: CatchUpResult; postDeletes: number; backfilled: number; refreshed: number } | null
+  { catchUp: CatchUpResult; postDeletes: number; backfilled: number; refreshed: number; friendLists: number } | null
 > {
   return withTryLock("photo-index-tick", async () => {
     const result = await catchUp();
     const postDeletes = await deletePhotosOfDeletedPosts();
-    const { backfilled, refreshed } = await backfillPending();
+    const { backfilled, refreshed, friendLists } = await backfillPending();
     await pruneViewTokens();
-    return { catchUp: result, postDeletes, backfilled, refreshed };
+    return { catchUp: result, postDeletes, backfilled, refreshed, friendLists };
   });
 }

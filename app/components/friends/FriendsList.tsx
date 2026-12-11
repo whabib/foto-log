@@ -1,30 +1,45 @@
 import Link from "next/link";
 import { type FriendRow, type FriendSort, sortFriends, timeAgo } from "@/lib/friends";
 import type { Member } from "@/lib/member-resolve-server";
-import { displayName, friendsPath, memberPath } from "@/lib/photos/urls";
+import { displayName, friendOfPath, friendsPath, memberPath } from "@/lib/photos/urls";
 import FriendButton from "./FriendButton";
 import CdnImg from "@/app/components/CdnImg";
 
-/** The full Friends/Favorites list: one row per friend, with a Remove link for the owner. */
+/**
+ * A full list of members, one row each with their newest photo: the
+ * owner's Friends/Favorites (`kind` "friends", with a Remove link for the
+ * owner), or everyone who has the owner on theirs (`kind` "friend-of").
+ */
 export default function FriendsList({
   owner,
   rows,
   sort,
   isOwner,
   now,
+  kind = "friends",
 }: {
   owner: Member;
   rows: FriendRow[];
   sort: FriendSort;
   isOwner: boolean;
   now: number;
+  kind?: "friends" | "friend-of";
 }) {
-  const base = friendsPath(owner);
+  const reverse = kind === "friend-of";
+  const base = reverse ? friendOfPath(owner) : friendsPath(owner);
+  const empty = reverse
+    ? isOwner
+      ? "No one has added you to their Friends/Favorites yet."
+      : `No one has added ${displayName(owner)} to their Friends/Favorites yet.`
+    : isOwner
+      ? "Your Friends/Favorites is empty. Add members from their pages with “Add to Friends/Favorites”."
+      : "No Friends/Favorites yet.";
   return (
     <main className="friends-page">
       <div className="friends-page-head">
         <h2>
-          Friends/Favorites <span className="friends-count">({rows.length})</span>
+          {reverse ? "Friend/Favorite of" : "Friends/Favorites"}{" "}
+          <span className="friends-count">({rows.length.toLocaleString("en-US")})</span>
         </h2>
         {rows.length > 1 && (
           <p className="friends-sort">
@@ -36,11 +51,7 @@ export default function FriendsList({
         )}
       </div>
       {rows.length === 0 ? (
-        <p className="rail-empty">
-          {isOwner
-            ? "Your Friends/Favorites is empty. Add members from their pages with “Add to Friends/Favorites”."
-            : "No Friends/Favorites yet."}
-        </p>
+        <p className="rail-empty">{empty}</p>
       ) : (
         <ul className="friends-list">
           {sortFriends(rows, sort).map((r) => {
@@ -59,12 +70,20 @@ export default function FriendsList({
                   {name}
                 </Link>
                 {r.latest && <span className="friend-when">{timeAgo(r.latest.createdAt, now)}</span>}
-                {isOwner && <FriendButton did={r.did} onList short />}
+                {isOwner && !reverse && <FriendButton did={r.did} onList short />}
               </li>
             );
           })}
         </ul>
       )}
+      <p className="rail-more">
+        »{" "}
+        {reverse ? (
+          <Link href={friendsPath(owner)}>{displayName(owner)}&rsquo;s Friends/Favorites</Link>
+        ) : (
+          <Link href={friendOfPath(owner)}>Who has {displayName(owner)} on their Friends/Favorites</Link>
+        )}
+      </p>
       <p className="rail-more">
         » <Link href={memberPath(owner)}>Back to {displayName(owner)}&rsquo;s fotolog</Link>
       </p>

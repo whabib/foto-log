@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_JETSTREAM_URLS,
   eventTimeUs,
+  friendChange,
   identityChange,
   jetstreamBases,
   jetstreamUrl,
@@ -14,7 +15,7 @@ const did = "did:plc:abcdefghijklmnopqrstuvwx";
 describe("jetstreamUrl", () => {
   it("asks for photos and posts, from the cursor", () => {
     const url = new URL(jetstreamUrl("wss://js.example/subscribe", 1700000000000000));
-    expect(url.searchParams.getAll("wantedCollections")).toEqual(["com.foto-log.photo", "app.bsky.feed.post"]);
+    expect(url.searchParams.getAll("wantedCollections")).toEqual(["com.foto-log.photo", "com.foto-log.friend", "app.bsky.feed.post"]);
     expect(url.searchParams.get("cursor")).toBe("1700000000000000");
     expect(new URL(jetstreamUrl("wss://js.example/subscribe", null)).searchParams.has("cursor")).toBe(false);
   });
@@ -88,5 +89,33 @@ describe("post deletes", () => {
     expect(postDelete(event("create"))).toBeNull();
     expect(postDelete(event("delete", "com.foto-log.photo"))).toBeNull();
     expect(postDelete({ kind: "identity", did })).toBeNull();
+  });
+});
+
+describe("friendChange", () => {
+  const owner = "did:plc:owner";
+  const friend = "did:plc:friend";
+  const commit = (operation: string, extra: Record<string, unknown> = {}) => ({
+    did: owner,
+    time_us: 1,
+    kind: "commit",
+    commit: { operation, collection: "com.foto-log.friend", rkey: friend, ...extra },
+  });
+  const record = { $type: "com.foto-log.friend", subject: friend, createdAt: "2026-12-01T00:00:00.000Z" };
+
+  it("reads creates and updates as puts", () => {
+    expect(friendChange(commit("create", { record }))).toEqual({ kind: "put", did: owner, rkey: friend, record });
+    expect(friendChange(commit("update", { record }))).toEqual({ kind: "put", did: owner, rkey: friend, record });
+  });
+
+  it("reads deletes", () => {
+    expect(friendChange(commit("delete"))).toEqual({ kind: "delete", did: owner, rkey: friend });
+  });
+
+  it("ignores other collections, puts without a record and other events", () => {
+    const photo = commit("create", { record });
+    expect(friendChange({ ...photo, commit: { ...photo.commit, collection: "com.foto-log.photo" } })).toBeNull();
+    expect(friendChange(commit("create"))).toBeNull();
+    expect(friendChange({ did: owner, kind: "identity" })).toBeNull();
   });
 });

@@ -23,10 +23,23 @@ export function friendRecordKey(did: string): string | null {
 
 /** The friend's DID from a com.foto-log.friend record, or null if the record is invalid. */
 export function friendFromRecord(rkey: string, record: unknown): string | null {
+  return friendEntryFromRecord(rkey, record)?.did ?? null;
+}
+
+/** One entry of a Friends/Favorites list: who, and when they were added. */
+export type FriendEntry = { did: string; createdAt: Date };
+
+/**
+ * The friend's DID and when they were added, from a com.foto-log.friend
+ * record, or null if the record is invalid.
+ */
+export function friendEntryFromRecord(rkey: string, record: unknown): FriendEntry | null {
   const result = Friend.validateRecord(record);
   if (!result.success) return null;
-  const { subject } = result.value;
-  return subject === rkey && friendRecordKey(subject) ? subject : null;
+  const { subject, createdAt } = result.value;
+  if (subject !== rkey || !friendRecordKey(subject)) return null;
+  const at = new Date(createdAt);
+  return { did: subject, createdAt: Number.isNaN(at.getTime()) ? new Date(0) : at };
 }
 
 /**

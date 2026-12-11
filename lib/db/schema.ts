@@ -71,7 +71,29 @@ export const member = pgTable("member", {
   avatarCid: text("avatar_cid"),
   /** When avatar_cid was true: the record's updatedAt, so an older read can't overwrite a newer one. */
   avatarAsOf: timestamp("avatar_as_of", { withTimezone: true }),
+  /** When the member's Friends/Favorites list was last copied into friend_index; null until then. */
+  friendsIndexedAt: timestamp("friends_indexed_at", { withTimezone: true }),
 });
+
+/**
+ * Who is on whose Friends/Favorites list: one row per com.foto-log.friend
+ * record, from foto-log's own writes, Jetstream and backfills. A copy for
+ * the reverse lookup ("who has this member on their list?"); the record in
+ * the owner's repo is the source of truth.
+ */
+export const friendIndex = pgTable(
+  "friend_index",
+  {
+    /** Whose list it is: the repo holding the record. */
+    ownerDid: text("owner_did").notNull(),
+    /** Who is on it. */
+    subjectDid: text("subject_did").notNull(),
+    /** The record's createdAt: when they were added. */
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerDid, t.subjectDid] }), index("friend_index_subject_did_idx").on(t.subjectDid)],
+);
 
 /**
  * Every valid com.foto-log.photo record foto-log knows of, from its own

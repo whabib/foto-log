@@ -1,12 +1,14 @@
+import { FRIEND_COLLECTION } from "@/lib/friends";
 import { PHOTO_COLLECTION } from "@/lib/photo-record";
 
 const POST_COLLECTION = "app.bsky.feed.post";
 
 /**
- * Bluesky's public Jetstream instances, filtered to foto-log photos and
- * Bluesky posts (for members' post deletes). The first is tried first; the
- * rest are fallbacks when it can't be reached. Override with JETSTREAM_URL
- * (one URL, or several separated by commas).
+ * Bluesky's public Jetstream instances, filtered to foto-log photos,
+ * Friends/Favorites records and Bluesky posts (for members' post deletes).
+ * The first is tried first; the rest are fallbacks when it can't be
+ * reached. Override with JETSTREAM_URL (one URL, or several separated by
+ * commas).
  */
 export const DEFAULT_JETSTREAM_URLS = [
   "wss://jetstream2.us-east.bsky.network/subscribe",
@@ -24,6 +26,7 @@ export function jetstreamBases(override: string | undefined): string[] {
 export function jetstreamUrl(base: string, cursorUs: number | null): string {
   const url = new URL(base);
   url.searchParams.set("wantedCollections", PHOTO_COLLECTION);
+  url.searchParams.append("wantedCollections", FRIEND_COLLECTION);
   url.searchParams.append("wantedCollections", POST_COLLECTION);
   if (cursorUs !== null) url.searchParams.set("cursor", String(cursorUs));
   return url.toString();
@@ -63,6 +66,25 @@ export function photoChange(event: unknown): PhotoChange | null {
   if ((operation === "create" || operation === "update") && typeof cid === "string" && record) {
     return { kind: "put", did: e.did, rkey, cid, record };
   }
+  return null;
+}
+
+/**
+ * A change to a com.foto-log.friend record, from one Jetstream event. `did`
+ * is the list's owner and `rkey` the friend's DID.
+ */
+export type FriendChange =
+  | { kind: "put"; did: string; rkey: string; record: unknown }
+  | { kind: "delete"; did: string; rkey: string };
+
+/** The Friends/Favorites change in a Jetstream event, or null for anything else. The record still needs validating. */
+export function friendChange(event: unknown): FriendChange | null {
+  const e = event as JetstreamEvent | null;
+  if (e?.kind !== "commit" || typeof e.did !== "string" || !e.commit) return null;
+  const { operation, collection, rkey, record } = e.commit;
+  if (collection !== FRIEND_COLLECTION || typeof rkey !== "string") return null;
+  if (operation === "delete") return { kind: "delete", did: e.did, rkey };
+  if ((operation === "create" || operation === "update") && record) return { kind: "put", did: e.did, rkey, record };
   return null;
 }
 
