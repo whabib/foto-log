@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Claude Code: personal settings and scratch files. Shared settings, skills,
+# commands and agents can still be committed.
+/.claude/*
+!/.claude/settings.json
+!/.claude/skills/
+!/.claude/commands/
+!/.claude/agents/

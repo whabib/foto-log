@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type FriendCard,
+  friendEntryFromRecord,
   friendFromRecord,
   friendRecordKey,
   type FriendRow,
@@ -35,6 +36,17 @@ describe("friendFromRecord", () => {
     expect(friendFromRecord("did:plc:someoneelse", record)).toBeNull();
     expect(friendFromRecord(did, { ...record, subject: "alice" })).toBeNull();
     expect(friendFromRecord(did, { $type: "com.foto-log.friend", subject: did })).toBeNull();
+  });
+});
+
+describe("friendEntryFromRecord", () => {
+  it("reads the friend and when they were added", () => {
+    const record = { $type: "com.foto-log.friend", subject: did, createdAt: "2026-11-15T12:00:00.000Z" };
+    expect(friendEntryFromRecord(did, record)).toEqual({ did, createdAt: new Date("2026-11-15T12:00:00.000Z") });
+  });
+
+  it("refuses invalid records", () => {
+    expect(friendEntryFromRecord(did, { $type: "com.foto-log.friend", subject: did })).toBeNull();
   });
 });
 
