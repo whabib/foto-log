@@ -95,6 +95,10 @@ export default async function Home() {
             <Link href="/members">Directory</Link>
             <Link href="/faq">FAQ</Link>
           </nav>
+          <nav className="home-links home-legal" aria-label="Legal">
+            <Link href="/terms">Terms of Service</Link>
+            <Link href="/privacy">Privacy Policy</Link>
+          </nav>
         </section>
 
         <section className="home-left" aria-labelledby="recent-heading">
