@@ -1377,6 +1377,12 @@ body:has(.member-theme) .account-menu li button:hover {
   margin-top: 32px;
 }
 
+/* Terms and privacy: a quieter row under Directory and FAQ. */
+.home-legal {
+  margin-top: 10px;
+  font-size: 0.75rem;
+}
+
 /* Phones and narrow windows: the Photo of the Day first, then each column. */
 @media (max-width: 860px) {
   .home-cols {
