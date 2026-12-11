@@ -21,6 +21,7 @@ import {
   type WhoCanSignChoice,
 } from "./entries";
 import { log } from "@/lib/log";
+import { guestbookSigned } from "@/lib/notify/producers-server";
 import { shownAvatar } from "@/lib/shown-profile-server";
 
 const APPVIEW = "https://public.api.bsky.app";
@@ -189,6 +190,18 @@ export async function signGuestbook(
     replies: [],
   };
   pending.set(post.uri, [...(pending.get(post.uri)?.value ?? []), entry]);
+
+  // Only top-level entries notify the photo's owner; replies don't (#136).
+  if (!parentUri) {
+    await guestbookSigned({
+      actorDid: user.did,
+      ownerDid,
+      postRkey: target.rkey,
+      commentUri: data.uri,
+      text: rt.text,
+      at: createdAt,
+    });
+  }
 
   if (before.count + 1 >= DEFAULT_GUESTBOOK_CAP) await tryClose(target);
 }

@@ -50,16 +50,19 @@ export async function getDb(): Promise<Db> {
 }
 
 /**
- * Runs `fn` while holding a Postgres advisory lock named `name`, so only one
- * Cloud Run instance at a time runs code under the same lock name.
+ * Runs `fn` while holding a Postgres advisory lock named `name` (or one per
+ * name, for a list), so only one Cloud Run instance at a time runs code
+ * under the same lock name.
  */
-export async function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+export async function withLock<T>(name: string | string[], fn: () => Promise<T>): Promise<T> {
+  // Several names are taken in sorted order, so two callers can't deadlock.
+  const names = [...new Set(typeof name === "string" ? [name] : name)].sort();
   const pool = await getPool();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     await client.query("SET LOCAL lock_timeout = '30s'");
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [name]);
+    for (const n of names) await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [n]);
     return await fn();
   } finally {
     await client.query("COMMIT").catch(() => {});

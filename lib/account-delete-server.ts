@@ -13,6 +13,10 @@ import {
   groupPostClaim,
   member,
   memberSettings,
+  notificationChannel,
+  notificationCodeSend,
+  notificationPref,
+  notificationSent,
   oauthSession,
   photoIndex,
   siteAdmin,
@@ -105,6 +109,11 @@ export async function forgetMember(did: string): Promise<void> {
     await tx.delete(groupPost).where(eq(groupPost.groupDid, did));
     await tx.delete(groupPostClaim).where(or(eq(groupPostClaim.groupDid, did), eq(groupPostClaim.memberDid, did)));
     await tx.delete(siteAdmin).where(eq(siteAdmin.did, did));
+    // Notifications: their email address and number, what they turned on, and what was sent to them.
+    await tx.delete(notificationChannel).where(eq(notificationChannel.did, did));
+    await tx.delete(notificationPref).where(eq(notificationPref.did, did));
+    await tx.delete(notificationSent).where(eq(notificationSent.recipientDid, did));
+    await tx.delete(notificationCodeSend).where(eq(notificationCodeSend.did, did));
   });
 }
 

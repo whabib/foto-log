@@ -25,6 +25,7 @@ import {
 import { buildPostText, graphemeLength, maxCaptionGraphemes, type PostCredit } from "./text";
 import { photoKeyPath, photoPath } from "./urls";
 import { log } from "@/lib/log";
+import { photoPosted } from "@/lib/notify/producers-server";
 
 const POST_COLLECTION = "app.bsky.feed.post";
 const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -269,6 +270,7 @@ export async function postPhoto(
       throw new PhotoError("already_posted", "You've already posted a photo today.", path);
     }
     await writePhoto(agent, repo, rkey, path, input, now);
+    await photoPosted({ repo, rkey, postedBy: user.did, isGroup: false, at: now });
     return path;
   }
 
@@ -291,6 +293,7 @@ export async function postPhoto(
     const rkey = photoRecordKey(uploadDate, claim);
     const path = photoKeyPath(identity, rkey);
     await writePhoto(agent, repo, rkey, path, input, now, byMember ? { did: user.did, credit } : undefined);
+    await photoPosted({ repo, rkey, postedBy: user.did, isGroup: true, at: now });
     return path;
   } finally {
     await releaseGroupPost(groupDid, uploadDate, user.did);
