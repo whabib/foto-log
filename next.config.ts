@@ -2,8 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // The FAQ page reads its Markdown at request time.
-  outputFileTracingIncludes: { "/faq": ["./content/**/*"] },
+  // The FAQ, privacy and terms pages read their Markdown at request time.
+  outputFileTracingIncludes: {
+    "/faq": ["./content/**/*"],
+    "/privacy": ["./content/**/*"],
+    "/terms": ["./content/**/*"],
+  },
   async headers() {
     return [
       {

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
 import { HANDLE_LABEL_MAX, PDS_HANDLE_SUFFIX } from "@/lib/fotolog-name";
 import { PASSWORD_MIN } from "@/lib/signup";
@@ -85,6 +86,11 @@ export default function SignupForm() {
       <label htmlFor="confirm">Password again</label>
       <input id="confirm" name="confirm" type="password" autoComplete="new-password" required />
       {errors.confirm && <p className="error">{errors.confirm}</p>}
+
+      <p className="hint">
+        By creating an account you agree to the <Link href="/terms">Terms of Service</Link> and{" "}
+        <Link href="/privacy">Privacy Policy</Link>.
+      </p>
 
       <button type="submit" disabled={pending}>
         {pending ? "Creating your account…" : "Create your foto-log account"}
