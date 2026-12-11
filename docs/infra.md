@@ -129,7 +129,7 @@ Members can get an email or a text when a friend uploads a photo, a group they'r
  Resend webhook (bounce/complaint) ─► POST /api/notify/resend  (svix signature)
 ```
 
-- Tables: `notification_channel` (one email and one US number per member, encrypted, with an HMAC `address_hash` for webhook lookups), `notification_pref` (a row means on), `notification_sent` (one row per event × recipient × channel; dedupes redeliveries and counts the 10-a-day cap; rows over 30 days old are deleted by the index tick).
+- Tables: `notification_channel` (one email and one US number per member, encrypted, with an HMAC `address_hash` for webhook lookups), `notification_pref` (a row means on), `notification_sent` (one row per event × recipient × channel; dedupes redeliveries and counts the 10-a-day cap; rows over 30 days old are deleted by the index tick), `notification_code_send` (when confirmation codes went out, by member and by address hash, for the 1-a-minute and 5-an-hour limits; kept a day).
 - The push endpoint answers 503 when a provider has a retryable error (429, 5xx, timeout), so Pub/Sub redelivers with backoff; after 5 deliveries the message goes to `foto-log-notify-dead`. Malformed events are acked and logged.
 - Without `NOTIFY_TOPIC` (local dev) events are handled in-process. Without provider keys, messages are logged (`Notification email not sent` / `Notification text not sent`) instead of sent; in production those are WARNINGs.
 

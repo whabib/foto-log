@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODES_PER_HOUR, codeMatches, codeWait, hashCode, newCode, nextWindow, normalizeCode, waitMessage } from "./codes";
+import { codeMatches, codeWait, hashCode, newCode, normalizeCode, waitMessage } from "./codes";
 
 describe("codes", () => {
   it("are six digits", () => {
@@ -25,24 +25,28 @@ describe("codes", () => {
 describe("codeWait", () => {
   const now = new Date("2026-12-11T12:00:00Z");
   const ago = (s: number) => new Date(now.getTime() - s * 1000);
+  const none = { channelSends: [], addressSends: [] };
 
   it("lets the first code go", () => {
-    expect(codeWait({ sentAt: null, windowStart: null, inWindow: 0 }, now)).toBe(0);
+    expect(codeWait(none, now)).toBe(0);
   });
 
-  it("spaces codes a minute apart", () => {
-    expect(codeWait({ sentAt: ago(15), windowStart: ago(15), inWindow: 1 }, now)).toBe(45);
-    expect(codeWait({ sentAt: ago(60), windowStart: ago(60), inWindow: 1 }, now)).toBe(0);
+  it("spaces codes a minute apart, per channel and per address", () => {
+    expect(codeWait({ ...none, channelSends: [ago(15)] }, now)).toBe(45);
+    expect(codeWait({ ...none, addressSends: [ago(50)] }, now)).toBe(10);
+    expect(codeWait({ channelSends: [ago(60)], addressSends: [ago(61)] }, now)).toBe(0);
   });
 
   it("caps codes per hour", () => {
-    expect(codeWait({ sentAt: ago(120), windowStart: ago(600), inWindow: CODES_PER_HOUR }, now)).toBe(3000);
-    expect(codeWait({ sentAt: ago(120), windowStart: ago(3600), inWindow: CODES_PER_HOUR }, now)).toBe(0);
+    const five = [ago(600), ago(500), ago(400), ago(300), ago(120)];
+    expect(codeWait({ ...none, channelSends: five }, now)).toBe(3000);
+    expect(codeWait({ ...none, addressSends: [...five].reverse() }, now)).toBe(3000);
+    expect(codeWait({ ...none, channelSends: [ago(3600), ...five.slice(1)] }, now)).toBe(0);
   });
 
-  it("starts a new window after an hour", () => {
-    expect(nextWindow({ sentAt: ago(10), windowStart: ago(100), inWindow: 2 }, now)).toEqual({ windowStart: ago(100), inWindow: 3 });
-    expect(nextWindow({ sentAt: ago(10), windowStart: ago(3600), inWindow: 5 }, now)).toEqual({ windowStart: now, inWindow: 1 });
+  it("counts only the last five against the hour", () => {
+    const six = [ago(3000), ago(900), ago(800), ago(700), ago(600), ago(120)];
+    expect(codeWait({ ...none, channelSends: six }, now)).toBe(2700);
   });
 
   it("words the wait", () => {

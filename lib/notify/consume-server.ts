@@ -1,6 +1,6 @@
 import "server-only";
 import { and, count, eq, gt, inArray, lt, sql } from "drizzle-orm";
-import { getDb } from "@/lib/db";
+import { getDb, withLock } from "@/lib/db";
 import {
   bannedMember,
   fotologGroup,
@@ -168,25 +168,55 @@ async function sentToday(did: string, channel: Channel): Promise<number> {
 
 type Outcome = "sent" | "duplicate" | "dropped" | "failed" | "retry";
 
+/**
+ * How long a "sending" claim holds before another delivery may take it
+ * over: longer than a send can take, so a live one isn't sent twice, but
+ * a claim left by a crash (or a failed cleanup) is retried.
+ */
+const STALE_CLAIM_MINUTES = 15;
+
+/**
+ * Claims one send in notification_sent, or says why not. The daily-limit
+ * count and the claim happen under one lock per recipient and channel, so
+ * concurrent events can't both see room for the last one. A "sending" row
+ * older than STALE_CLAIM_MINUTES is taken over; a newer one is still in
+ * flight (or about to be retried), so the event is redelivered later
+ * rather than acked as done.
+ */
+async function claim(key: string, d: Delivery): Promise<"claimed" | "duplicate" | "dropped" | "busy"> {
+  const db = await getDb();
+  return withLock(`notify-quota:${d.did}:${d.channel}`, async () => {
+    const row = and(eq(notificationSent.eventKey, key), eq(notificationSent.recipientDid, d.did), eq(notificationSent.channel, d.channel));
+    const [existing] = await db.select({ status: notificationSent.status, sentAt: notificationSent.sentAt }).from(notificationSent).where(row).limit(1);
+    if (existing) {
+      if (existing.status !== "sending") return "duplicate";
+      const [taken] = await db
+        .update(notificationSent)
+        .set({ sentAt: sql`now()` })
+        .where(and(row, eq(notificationSent.status, "sending"), lt(notificationSent.sentAt, sql`now() - make_interval(mins => ${STALE_CLAIM_MINUTES})`)))
+        .returning({ key: notificationSent.eventKey });
+      return taken ? "claimed" : "busy";
+    }
+    const within = withinDailyLimit(await sentToday(d.did, d.channel));
+    await db
+      .insert(notificationSent)
+      .values({ eventKey: key, recipientDid: d.did, channel: d.channel, status: within ? "sending" : "dropped" })
+      .onConflictDoNothing();
+    return within ? "claimed" : "dropped";
+  });
+}
+
 /** Sends one notification, once: claims its notification_sent row first, and gives it up if a retry is due. */
 async function deliver(key: string, event: NotifyEvent, d: Delivery, message: MessageInput): Promise<Outcome> {
   const db = await getDb();
   const row = and(eq(notificationSent.eventKey, key), eq(notificationSent.recipientDid, d.did), eq(notificationSent.channel, d.channel));
-  if (!withinDailyLimit(await sentToday(d.did, d.channel))) {
-    const [dropped] = await db
-      .insert(notificationSent)
-      .values({ eventKey: key, recipientDid: d.did, channel: d.channel, status: "dropped" })
-      .onConflictDoNothing()
-      .returning({ key: notificationSent.eventKey });
-    if (dropped) log.info("Notification dropped: daily limit reached", { recipient: d.did, channel: d.channel, type: event.type });
-    return dropped ? "dropped" : "duplicate";
+  const claimed = await claim(key, d);
+  if (claimed === "dropped") {
+    log.info("Notification dropped: daily limit reached", { recipient: d.did, channel: d.channel, type: event.type });
+    return "dropped";
   }
-  const [claimed] = await db
-    .insert(notificationSent)
-    .values({ eventKey: key, recipientDid: d.did, channel: d.channel, status: "sending" })
-    .onConflictDoNothing()
-    .returning({ key: notificationSent.eventKey });
-  if (!claimed) return "duplicate";
+  if (claimed === "duplicate") return "duplicate";
+  if (claimed === "busy") return "retry";
 
   let result;
   if (d.channel === "email") {
@@ -204,7 +234,7 @@ async function deliver(key: string, event: NotifyEvent, d: Delivery, message: Me
     return "sent";
   }
   if (result.retryable) {
-    // Let the redelivery try this one again.
+    // Let the redelivery try this one again. If this delete fails, the claim goes stale and is taken over.
     await db.delete(notificationSent).where(row);
     log.warn("Notification send failed; will retry", { recipient: d.did, channel: d.channel, type: event.type, error: result.error });
     return "retry";

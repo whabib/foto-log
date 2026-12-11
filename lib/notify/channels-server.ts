@@ -1,19 +1,18 @@
 import "server-only";
-import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { decrypt, encrypt, keyedHash } from "@/lib/crypto";
-import { getDb, withLock } from "@/lib/db";
-import { notificationChannel, notificationPref } from "@/lib/db/schema";
+import { type Db, getDb, withLock } from "@/lib/db";
+import { member, notificationChannel, notificationCodeSend, notificationPref } from "@/lib/db/schema";
 import { log } from "@/lib/log";
 import { formatUsPhone, maskEmail, normalizeEmail, normalizeUsPhone } from "./address";
 import {
   CODE_MAX_ATTEMPTS,
-  CODE_RESEND_SECONDS,
+  CODE_SEND_RETENTION_MS,
   CODE_TTL_MS,
   codeMatches,
   codeWait,
   hashCode,
   newCode,
-  nextWindow,
   normalizeCode,
   waitMessage,
 } from "./codes";
@@ -99,6 +98,25 @@ export async function getNotificationSettings(did: string): Promise<Notification
 export type ChannelResult = { ok: true; message?: string } | { ok: false; message: string };
 
 const TRY_AGAIN = "Something went wrong. Please try again in a minute.";
+const OPTED_OUT = "This number replied STOP. Text START to Foto-log's number to turn texts back on.";
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * Runs `write` in a transaction holding a share lock on `did`'s member row,
+ * as indexPhoto does, so it can't land after deleting the account removed
+ * the member's notification rows. Returns false, writing nothing, if `did`
+ * isn't a member (anymore).
+ */
+async function whileMember(did: string, write: (tx: Tx) => Promise<unknown>): Promise<boolean> {
+  const db = await getDb();
+  return db.transaction(async (tx) => {
+    const { rows } = await tx.execute(sql`SELECT 1 FROM ${member} WHERE ${member.did} = ${did} FOR SHARE`);
+    if (rows.length === 0) return false;
+    await write(tx);
+    return true;
+  });
+}
 
 /** The address as stored, from what was typed, or an error to show. */
 function parseAddress(kind: Channel, typed: string): { address: string } | { error: string } {
@@ -110,11 +128,30 @@ function parseAddress(kind: Channel, typed: string): { address: string } | { err
   return address ? { address } : { error: "Enter a US mobile number, like (212) 555-1234." };
 }
 
+/** Code sends in the last hour, for the rate limits: to this member's channel, and to this address from anyone. */
+async function recentCodeSends(did: string, kind: Channel, hash: string) {
+  const db = await getDb();
+  const hourAgo = sql`now() - interval '1 hour'`;
+  const [channelRows, addressRows] = await Promise.all([
+    db
+      .select({ at: notificationCodeSend.sentAt })
+      .from(notificationCodeSend)
+      .where(and(eq(notificationCodeSend.did, did), eq(notificationCodeSend.kind, kind), gt(notificationCodeSend.sentAt, hourAgo))),
+    db
+      .select({ at: notificationCodeSend.sentAt })
+      .from(notificationCodeSend)
+      .where(and(eq(notificationCodeSend.addressHash, hash), gt(notificationCodeSend.sentAt, hourAgo))),
+  ]);
+  return { channelSends: channelRows.map((r) => r.at), addressSends: addressRows.map((r) => r.at) };
+}
+
 /**
  * Sends a 6-digit code to `typed` (an email address or US mobile number)
  * and remembers it for `did`. A new address replaces the old one and needs
- * confirming again. Limited to one code a minute per channel and per
- * address, and CODES_PER_HOUR an hour per channel.
+ * confirming again. At most one code a minute and CODES_PER_HOUR an hour,
+ * both per channel and per address (from any account); the limits are
+ * checked and the send recorded under one lock on both, so concurrent
+ * requests can't slip past them.
  */
 export async function sendChannelCode(did: string, kind: Channel, typed: string): Promise<ChannelResult> {
   const parsed = parseAddress(kind, typed);
@@ -123,21 +160,7 @@ export async function sendChannelCode(did: string, kind: Channel, typed: string)
   const hash = addressHash(kind, address);
   const db = await getDb();
 
-  // Someone else sent a code to this address a moment ago: don't let several accounts flood one inbox or phone.
-  const [recent] = await db
-    .select({ did: notificationChannel.did })
-    .from(notificationChannel)
-    .where(
-      and(
-        eq(notificationChannel.addressHash, hash),
-        ne(notificationChannel.did, did),
-        gt(notificationChannel.codeSentAt, sql`now() - make_interval(secs => ${CODE_RESEND_SECONDS})`),
-      ),
-    )
-    .limit(1);
-  if (recent) return { ok: false, message: waitMessage(CODE_RESEND_SECONDS) };
-
-  return withLock(lockName(did, kind), async () => {
+  return withLock([lockName(did, kind), `notify-address:${hash}`], async () => {
     const [row] = await db
       .select()
       .from(notificationChannel)
@@ -147,19 +170,15 @@ export async function sendChannelCode(did: string, kind: Channel, typed: string)
     if (sameAddress && row.verifiedAt && !row.disabledReason && !row.optedOutAt) {
       return { ok: false, message: kind === "email" ? "That address is already confirmed." : "That number is already confirmed." };
     }
-    if (sameAddress && row.optedOutAt) {
-      return { ok: false, message: "This number replied STOP. Text START to Foto-log's number to turn texts back on." };
-    }
-    const window = { sentAt: row?.codeSentAt ?? null, windowStart: row?.codeWindowStart ?? null, inWindow: row?.codesInWindow ?? 0 };
+    if (sameAddress && row.optedOutAt) return { ok: false, message: OPTED_OUT };
     const now = new Date();
-    const wait = codeWait(window, now);
+    const wait = codeWait(await recentCodeSends(did, kind, hash), now);
     if (wait > 0) return { ok: false, message: waitMessage(wait) };
+    // Recorded before the provider is called, so a send that times out still counts.
+    await db.insert(notificationCodeSend).values({ did, kind, addressHash: hash, sentAt: now });
 
     const code = newCode();
-    const sent =
-      kind === "email"
-        ? await sendEmail(address, codeEmail(code))
-        : await sendSms(address, codeSms(code));
+    const sent = kind === "email" ? await sendEmail(address, codeEmail(code)) : await sendSms(address, codeSms(code));
     if (!sent.ok) {
       log.warn("Couldn't send a notification code", {
         did,
@@ -167,27 +186,26 @@ export async function sendChannelCode(did: string, kind: Channel, typed: string)
         to: kind === "email" ? maskEmail(address) : undefined,
         error: sent.error,
       });
-      if (sent.optedOut) return { ok: false, message: "This number replied STOP. Text START to Foto-log's number to turn texts back on." };
+      if (sent.optedOut) return { ok: false, message: OPTED_OUT };
       return { ok: false, message: kind === "sms" && !sent.retryable ? "We couldn't text that number. Check it and try again." : TRY_AGAIN };
     }
-    const next = nextWindow(window, now);
     const values = {
       addressEnc: encrypt(address, addressContext(did, kind)),
       addressHash: hash,
       codeHash: hashCode(codeKey(), codeChannelId(did, kind, address), code),
       codeExpiresAt: new Date(now.getTime() + CODE_TTL_MS),
       codeAttempts: 0,
-      codeSentAt: now,
-      codesInWindow: next.inWindow,
-      codeWindowStart: next.windowStart,
       updatedAt: now,
       // A new address starts unconfirmed.
       ...(sameAddress ? {} : { verifiedAt: null, optedOutAt: null, disabledReason: null }),
     };
-    await db
-      .insert(notificationChannel)
-      .values({ did, kind, ...values })
-      .onConflictDoUpdate({ target: [notificationChannel.did, notificationChannel.kind], set: values });
+    const saved = await whileMember(did, (tx) =>
+      tx
+        .insert(notificationChannel)
+        .values({ did, kind, ...values })
+        .onConflictDoUpdate({ target: [notificationChannel.did, notificationChannel.kind], set: values }),
+    );
+    if (!saved) return { ok: false, message: "Please sign in again." };
     log.info("Sent a notification code", { did, kind });
     return { ok: true };
   });
@@ -229,7 +247,7 @@ export async function confirmChannelCode(did: string, kind: Channel, typed: stri
         codeHash: null,
         codeExpiresAt: null,
         codeAttempts: 0,
-        optedOutAt: null,
+        // A recorded STOP stays until Twilio sends START: Twilio keeps blocking texts until then.
         disabledReason: null,
         updatedAt: new Date(),
       })
@@ -270,7 +288,7 @@ export async function setPreferences(did: string, wanted: string[]): Promise<voi
       channel,
     })),
   );
-  await db.transaction(async (tx) => {
+  await whileMember(did, async (tx) => {
     await tx.delete(notificationPref).where(eq(notificationPref.did, did));
     if (rows.length) await tx.insert(notificationPref).values(rows);
   });
@@ -349,4 +367,15 @@ export async function markSmsOptedOut(did: string): Promise<void> {
     .update(notificationChannel)
     .set({ optedOutAt: new Date(), updatedAt: new Date() })
     .where(and(eq(notificationChannel.did, did), eq(notificationChannel.kind, "sms")));
+}
+
+/** Deletes code-send records older than a day; the limits only look back an hour. Run by the index tick. */
+export async function pruneCodeSends(): Promise<number> {
+  const db = await getDb();
+  const cutoff = new Date(Date.now() - CODE_SEND_RETENTION_MS);
+  const deleted = await db
+    .delete(notificationCodeSend)
+    .where(sql`${notificationCodeSend.sentAt} < ${cutoff}`)
+    .returning({ id: notificationCodeSend.id });
+  return deleted.length;
 }

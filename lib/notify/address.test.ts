@@ -14,6 +14,17 @@ describe("normalizeUsPhone", () => {
     }
   });
 
+  it("takes US territories", () => {
+    expect(normalizeUsPhone("(787) 555-1234")).toBe("+17875551234");
+    expect(normalizeUsPhone("(671) 555-1234")).toBe("+16715551234");
+  });
+
+  it("refuses other +1 countries and non-geographic codes", () => {
+    for (const typed of ["+1 416 555 1234", "(604) 555-1234", "+18765551234", "(809) 555-1234", "(800) 555-1234", "(888) 555-1234", "(900) 555-1234", "(500) 555-1234"]) {
+      expect(normalizeUsPhone(typed)).toBeNull();
+    }
+  });
+
   it("formats for display", () => {
     expect(formatUsPhone("+12125551234")).toBe("(212) 555-1234");
     expect(formatUsPhone("weird")).toBe("weird");

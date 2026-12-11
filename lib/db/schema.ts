@@ -369,11 +369,6 @@ export const notificationChannel = pgTable(
     codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
     /** Wrong codes entered for the current code. */
     codeAttempts: integer("code_attempts").notNull().default(0),
-    /** When the last code was sent, to space them out. */
-    codeSentAt: timestamp("code_sent_at", { withTimezone: true }),
-    /** Codes sent since `code_window_start`, for the hourly cap. */
-    codesInWindow: integer("codes_in_window").notNull().default(0),
-    codeWindowStart: timestamp("code_window_start", { withTimezone: true }),
     /** When the member replied STOP (texts); cleared by START. */
     optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
     /** Why sending stopped, such as "bounce" or "complaint" (email). */
@@ -382,6 +377,27 @@ export const notificationChannel = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.did, t.kind] }), index("notification_channel_address_hash_idx").on(t.addressHash)],
+);
+
+/**
+ * Confirmation codes sent, for the rate limits: by member and channel, and
+ * by address (its keyed hash, never the address). Kept apart from
+ * notification_channel so removing and re-adding a channel can't reset the
+ * limits. Rows over a day old are deleted by the index tick.
+ */
+export const notificationCodeSend = pgTable(
+  "notification_code_send",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    did: text("did").notNull(),
+    kind: text("kind").notNull(),
+    addressHash: text("address_hash").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("notification_code_send_did_idx").on(t.did, t.kind, t.sentAt),
+    index("notification_code_send_address_idx").on(t.addressHash, t.sentAt),
+  ],
 );
 
 /** Which notifications a member turned on, and where: a row means on. Everything is off by default. */

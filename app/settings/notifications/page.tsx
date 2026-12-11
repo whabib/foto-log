@@ -23,8 +23,12 @@ export default async function NotificationsPage() {
       <p className="muted">Get an email or a text when something happens on Foto-log. Everything is off until you turn it on.</p>
 
       <h3>Where to send them</h3>
-      <ChannelSettings kind="email" channel={settings.channels.email ?? null} />
-      <ChannelSettings kind="sms" channel={settings.channels.sms ?? null} />
+      {(["email", "sms"] as const).map((kind) => {
+        const channel = settings.channels[kind] ?? null;
+        // Keyed by what's saved, so a change (a new address, a code sent, confirmed) starts the editor fresh.
+        const key = channel ? `${kind}:${channel.address}:${channel.verified}:${channel.codePending}` : kind;
+        return <ChannelSettings key={key} kind={kind} channel={channel} />;
+      })}
 
       <h3>What to send</h3>
       <PreferenceTable prefs={settings.prefs} verified={verified} />

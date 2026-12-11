@@ -14,6 +14,7 @@ import {
   member,
   memberSettings,
   notificationChannel,
+  notificationCodeSend,
   notificationPref,
   notificationSent,
   oauthSession,
@@ -112,6 +113,7 @@ export async function forgetMember(did: string): Promise<void> {
     await tx.delete(notificationChannel).where(eq(notificationChannel.did, did));
     await tx.delete(notificationPref).where(eq(notificationPref.did, did));
     await tx.delete(notificationSent).where(eq(notificationSent.recipientDid, did));
+    await tx.delete(notificationCodeSend).where(eq(notificationCodeSend.did, did));
   });
 }
 

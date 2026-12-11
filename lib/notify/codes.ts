@@ -32,26 +32,31 @@ export function codeMatches(key: Buffer | string, channelId: string, code: strin
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-export type CodeWindow = { sentAt: Date | null; windowStart: Date | null; inWindow: number };
+/** How long code sends are kept for the limits. */
+export const CODE_SEND_RETENTION_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Seconds until another code may be sent, or 0 if one may go now: at most
- * one every CODE_RESEND_SECONDS, and CODES_PER_HOUR an hour.
- */
-export function codeWait(w: CodeWindow, now = new Date()): number {
-  const t = now.getTime();
+/** Seconds until another code may go, given earlier sends (any order), by one list's limits. */
+function waitFor(sends: Date[], now: number): number {
+  const recent = sends.map((d) => d.getTime()).filter((t) => now - t < 3_600_000).sort((a, b) => a - b);
   let wait = 0;
-  if (w.sentAt) wait = Math.max(wait, Math.ceil((w.sentAt.getTime() + CODE_RESEND_SECONDS * 1000 - t) / 1000));
-  if (w.windowStart && w.inWindow >= CODES_PER_HOUR) {
-    wait = Math.max(wait, Math.ceil((w.windowStart.getTime() + 3_600_000 - t) / 1000));
+  const last = recent.at(-1);
+  if (last !== undefined) wait = Math.max(wait, Math.ceil((last + CODE_RESEND_SECONDS * 1000 - now) / 1000));
+  if (recent.length >= CODES_PER_HOUR) {
+    // The hour frees up when the oldest send that still counts falls out of it.
+    const oldest = recent[recent.length - CODES_PER_HOUR];
+    wait = Math.max(wait, Math.ceil((oldest + 3_600_000 - now) / 1000));
   }
   return Math.max(0, wait);
 }
 
-/** The window after sending one more code at `now`. */
-export function nextWindow(w: CodeWindow, now = new Date()): { windowStart: Date; inWindow: number } {
-  if (!w.windowStart || now.getTime() - w.windowStart.getTime() >= 3_600_000) return { windowStart: now, inWindow: 1 };
-  return { windowStart: w.windowStart, inWindow: w.inWindow + 1 };
+/**
+ * Seconds until another code may be sent, or 0 if one may go now. Codes go
+ * at most one a minute and CODES_PER_HOUR an hour, both for the member's
+ * channel (`channelSends`) and for the address, from anyone (`addressSends`).
+ */
+export function codeWait(sends: { channelSends: Date[]; addressSends: Date[] }, now = new Date()): number {
+  const t = now.getTime();
+  return Math.max(waitFor(sends.channelSends, t), waitFor(sends.addressSends, t));
 }
 
 /** "Please wait 45 seconds…" or "…12 minutes…" */
