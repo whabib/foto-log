@@ -1,6 +1,6 @@
 # Privacy Policy
 
-*Last updated: December 11, 2026*
+*Last updated: December 14, 2026*
 
 Foto-log is a place to post one photo a day, built on the open AT Protocol. This policy explains what we collect, why, and what we will never do with it. The short version: we collect as little as we can, we use it only to run Foto-log, and **we do not sell your personal information, and we do not share it with anyone for their advertising or marketing.**
 
@@ -28,7 +28,7 @@ Foto-log is built on the AT Protocol, an open network. Some of what you post is 
 - Your phone number, if you give it to us, for example to verify your account or to receive text messages.
 - The date your account was created and whether your email address has been confirmed.
 
-**If you sign in with an account from Bluesky or another AT Protocol service,** that service holds your email and password, not us. We receive only what you allow when you sign in: your account's identifier (DID) and handle, and permission to post to your account on your behalf.
+**If you sign in with an account from Bluesky or another AT Protocol service,** that service holds your email and password, not us. We receive only what you allow when you sign in: your account's identifier (DID) and handle, permission to post to your account on your behalf, and, if your service shares it, permission to read your account's email address. We use that address only to fill in the email field in Settings → Notifications as a suggestion. We don't store it or send anything to it unless you choose to get notifications there and confirm it with the code we send.
 
 **For everyone who uses Foto-log:**
 

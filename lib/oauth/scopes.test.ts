@@ -1,6 +1,6 @@
 import { ScopePermissionsTransition } from "@atproto/oauth-scopes";
 import { describe, expect, it } from "vitest";
-import { BUNDLE_SCOPE, CLIENT_SCOPE, GRANULAR_SCOPE, PERMISSION_SET, SCOPE_TIERS } from "./scopes";
+import { BUNDLE_SCOPE, CLIENT_SCOPE, FALLBACK_SCOPE, GRANULAR_SCOPE, PERMISSION_SET, SCOPE_TIERS } from "./scopes";
 
 describe("scopes", () => {
   const granular = new ScopePermissionsTransition(GRANULAR_SCOPE);
@@ -19,6 +19,16 @@ describe("scopes", () => {
     }
     expect(granular.allowsBlob({ mime: "image/jpeg" })).toBe(true);
     expect(granular.allowsBlob({ mime: "image/webp" })).toBe(true);
+  });
+
+  it("asks to read the account email in every tier, but not to change it", () => {
+    for (const tier of SCOPE_TIERS) {
+      const perms = new ScopePermissionsTransition(tier);
+      expect(perms.allowsAccount({ attr: "email", action: "read" }), tier).toBe(true);
+    }
+    expect(granular.allowsAccount({ attr: "email", action: "manage" })).toBe(false);
+    expect(granular.allowsAccount({ attr: "repo", action: "manage" })).toBe(false);
+    expect(new ScopePermissionsTransition(FALLBACK_SCOPE).hasTransitionEmail).toBe(true);
   });
 
   it("doesn't ask for anything else", () => {

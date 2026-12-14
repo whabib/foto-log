@@ -41,7 +41,18 @@ function SmsConsent() {
 }
 
 /** The address field and Send code button. */
-function SendCodeForm({ kind, initial, label }: { kind: Channel; initial: string; label: string }) {
+function SendCodeForm({
+  kind,
+  initial,
+  label,
+  note,
+}: {
+  kind: Channel;
+  initial: string;
+  label: string;
+  /** A line under the field, such as where a prefilled address came from. */
+  note?: string;
+}) {
   const [state, action, pending] = useActionState(sendCodeAction, idle);
   const id = `${kind}-address`;
   return (
@@ -65,6 +76,7 @@ function SendCodeForm({ kind, initial, label }: { kind: Channel; initial: string
             {pending ? "Sending…" : "Send code"}
           </button>
         </div>
+        {note && <p className="hint">{note}</p>}
         {kind === "sms" && <SmsConsent />}
         <Message state={state} />
       </div>
@@ -129,14 +141,30 @@ function RemoveButton({ kind }: { kind: Channel }) {
 }
 
 /** One channel: not set, waiting for its code, confirmed, or stopped (STOP, bounce). */
-export function ChannelSettings({ kind, channel }: { kind: Channel; channel: ChannelView | null }) {
+export function ChannelSettings({
+  kind,
+  channel,
+  suggestion,
+}: {
+  kind: Channel;
+  channel: ChannelView | null;
+  /** An address to prefill when none is set: the account's email and where it came from. */
+  suggestion?: { address: string; from: string } | null;
+}) {
   const [changing, setChanging] = useState(false);
   const label = kind === "email" ? "Email address" : "Mobile number (US)";
   const title = CHANNEL_LABELS[kind];
 
   let body: React.ReactNode;
   if (!channel) {
-    body = <SendCodeForm kind={kind} initial="" label={label} />;
+    body = (
+      <SendCodeForm
+        kind={kind}
+        initial={suggestion?.address ?? ""}
+        label={label}
+        note={suggestion ? `From your ${suggestion.from} account. We'll send a code to confirm it.` : undefined}
+      />
+    );
   } else if (kind === "sms" && channel.optedOut) {
     body = (
       <>
