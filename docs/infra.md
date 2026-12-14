@@ -60,7 +60,7 @@ To get a SQL shell, use Cloud SQL Studio in the console. The instance has no pub
 | `db-password` | `DB_PASSWORD` | Password for database user `fotolog` |
 | `index-tick-secret` | `INDEX_TICK_SECRET` | 32 random bytes, hex (Cloud Scheduler's bearer token for `/api/index-tick`) |
 | `pds-invite-key` | `PDS_INVITE_KEY` | 32 random bytes, hex (signs requests to the PDS's invite service; see [pds.md](pds.md#the-invite-service)) |
-| `resend-api-key` | `RESEND_API_KEY` | Resend API key, sending access for `foto-log.com` only ([Notifications](#notifications)) |
+| `resend_api_key` | `RESEND_API_KEY` | Resend API key for `foto-log.com` ([Notifications](#notifications)). The same secret the PDS uses for its email ([pds.md](pds.md)), so the name has an underscore |
 | `resend-webhook-secret` | `RESEND_WEBHOOK_SECRET` | Resend webhook signing secret (`whsec_…`) |
 | `twilio-account-sid` | `TWILIO_ACCOUNT_SID` | Twilio account SID (`AC…`) |
 | `twilio-auth-token` | `TWILIO_AUTH_TOKEN` | Twilio auth token (sends texts, checks inbound webhook signatures) |
@@ -183,20 +183,21 @@ gcloud pubsub subscriptions add-iam-policy-binding foto-log-notify-push --projec
 gcloud pubsub subscriptions create foto-log-notify-dead-sub --project=$P --topic=foto-log-notify-dead \
   --message-retention-duration=7d
 
-# Secrets. Paste each provider value when prompted (read -s keeps it off the screen and out of history).
+# Secrets. resend_api_key already exists (the PDS uses it), so it is only granted, not created.
+# Paste each provider value when prompted (read -s keeps it off the screen and out of history).
 openssl rand -base64 32 | tr -d '\n' | gcloud secrets create notify-unsubscribe-key --project=$P --data-file=-
-for s in resend-api-key resend-webhook-secret twilio-account-sid twilio-auth-token twilio-messaging-service-sid; do
+for s in resend-webhook-secret twilio-account-sid twilio-auth-token twilio-messaging-service-sid; do
   read -rs -p "$s: " v; echo
   printf %s "$v" | gcloud secrets create $s --project=$P --data-file=-
 done
-for s in notify-unsubscribe-key resend-api-key resend-webhook-secret twilio-account-sid twilio-auth-token twilio-messaging-service-sid; do
+for s in notify-unsubscribe-key resend_api_key resend-webhook-secret twilio-account-sid twilio-auth-token twilio-messaging-service-sid; do
   gcloud secrets add-iam-policy-binding $s --project=$P \
     --member=serviceAccount:$WEB_SA --role=roles/secretmanager.secretAccessor
 done
 
 gcloud run services update foto-log-web --project=$P --region=us-central1 \
   --update-env-vars=NOTIFY_TOPIC=foto-log-notify-events,NOTIFY_PUSH_AUDIENCE=https://foto-log.com/api/notify/events,NOTIFY_PUSH_SERVICE_ACCOUNT=$PUSH_SA \
-  --update-secrets=NOTIFY_UNSUBSCRIBE_KEY=notify-unsubscribe-key:latest,RESEND_API_KEY=resend-api-key:latest,RESEND_WEBHOOK_SECRET=resend-webhook-secret:latest,TWILIO_ACCOUNT_SID=twilio-account-sid:latest,TWILIO_AUTH_TOKEN=twilio-auth-token:latest,TWILIO_MESSAGING_SERVICE_SID=twilio-messaging-service-sid:latest
+  --update-secrets=NOTIFY_UNSUBSCRIBE_KEY=notify-unsubscribe-key:latest,RESEND_API_KEY=resend_api_key:latest,RESEND_WEBHOOK_SECRET=resend-webhook-secret:latest,TWILIO_ACCOUNT_SID=twilio-account-sid:latest,TWILIO_AUTH_TOKEN=twilio-auth-token:latest,TWILIO_MESSAGING_SERVICE_SID=twilio-messaging-service-sid:latest
 ```
 
 Dead letters: `gcloud pubsub subscriptions pull foto-log-notify-dead-sub --project=foto-log-app --limit=10` (add `--auto-ack` to clear them). A log-based alert like the index-tick one can count `Notification send failed` WARNINGs.
@@ -220,7 +221,7 @@ Dead letters: `gcloud pubsub subscriptions pull foto-log-notify-dead-sub --proje
    ```
 
    Then press Verify in Resend.
-2. Create an API key with **Sending access** for `foto-log.com` only; that's `resend-api-key`.
+2. The API key is the existing Secret Manager secret `resend_api_key`, which the PDS also uses. If you rotate it, update the PDS's `PDS_EMAIL_SMTP_URL` too (see [pds.md](pds.md)).
 3. Add a webhook to `https://foto-log.com/api/notify/resend` for `email.bounced` and `email.complained`; its signing secret is `resend-webhook-secret`.
 
 ### Twilio
