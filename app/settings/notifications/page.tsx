@@ -41,16 +41,34 @@ export default async function NotificationsPage() {
   );
 }
 
-/** The account's email from its PDS, and what to call that account, or null. */
+/** The longest the optional prefill may hold up the page. */
+const SUGGESTION_DEADLINE_MS = 3000;
+
+/**
+ * The account's email from its PDS, and what to call that account, or null.
+ * Both lookups run under one deadline, so a slow PDS or DID resolution
+ * can't hold the page up: the field is just left empty.
+ */
 async function emailSuggestion(did: string): Promise<{ address: string; from: string } | null> {
-  const [address, actor] = await Promise.all([pdsAccountEmail(did), resolveActor(did).catch(() => null)]);
-  if (!address) return null;
-  const origin = actor?.pds.origin;
-  const from =
-    origin === FOTO_LOG_PDS_URL
-      ? "foto-log.com"
-      : origin && /(^|\.)(bsky\.social|bsky\.network)$/.test(new URL(origin).hostname)
-        ? "Bluesky"
-        : "AT Protocol";
-  return { address, from };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), SUGGESTION_DEADLINE_MS);
+  });
+  const lookup = (async () => {
+    const [address, actor] = await Promise.all([pdsAccountEmail(did), resolveActor(did).catch(() => null)]);
+    if (!address) return null;
+    const origin = actor?.pds.origin;
+    const from =
+      origin === FOTO_LOG_PDS_URL
+        ? "foto-log.com"
+        : origin && /(^|\.)(bsky\.social|bsky\.network)$/.test(new URL(origin).hostname)
+          ? "Bluesky"
+          : "AT Protocol";
+    return { address, from };
+  })().catch(() => null);
+  try {
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
