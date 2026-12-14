@@ -83,3 +83,15 @@ export function unsign(signed: string): string | null {
 export function randomId(): string {
   return randomBytes(32).toString("base64url");
 }
+
+/**
+ * A keyed hash of `value` for looking rows up without storing the value in
+ * the clear (such as a notification address). Keyed with a key derived
+ * from STORE_ENCRYPTION_KEY for `purpose`, so hashes for one purpose can't
+ * be matched against another's.
+ */
+export function keyedHash(purpose: string, value: string): string {
+  storeKey ??= loadKey("STORE_ENCRYPTION_KEY");
+  const key = createHmac("sha256", storeKey).update(`keyed-hash:${purpose}`).digest();
+  return createHmac("sha256", key).update(value).digest("base64url");
+}

@@ -346,3 +346,94 @@ export const signupAttempt = pgTable(
   },
   (t) => [index("signup_attempt_client_at_idx").on(t.client, t.at)],
 );
+
+/**
+ * Where a member gets notifications (issue #136): one email address and one
+ * US mobile number at most. The address is encrypted (lib/crypto.ts, context
+ * `notification_channel:<did>:<kind>`); `address_hash` is a keyed hash of it,
+ * so a Twilio STOP or a Resend bounce can find the row without decrypting
+ * every one. A channel is used only once `verified_at` is set and
+ * `opted_out_at` and `disabled_reason` are null.
+ */
+export const notificationChannel = pgTable(
+  "notification_channel",
+  {
+    did: text("did").notNull(),
+    /** "email" or "sms". */
+    kind: text("kind").notNull(),
+    addressEnc: text("address_enc").notNull(),
+    addressHash: text("address_hash").notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    /** A keyed hash of the 6-digit code waiting to be entered; null once used. */
+    codeHash: text("code_hash"),
+    codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
+    /** Wrong codes entered for the current code. */
+    codeAttempts: integer("code_attempts").notNull().default(0),
+    /** When the member replied STOP (texts); cleared by START. */
+    optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
+    /** Why sending stopped, such as "bounce" or "complaint" (email). */
+    disabledReason: text("disabled_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.kind] }), index("notification_channel_address_hash_idx").on(t.addressHash)],
+);
+
+/**
+ * Confirmation codes sent, for the rate limits: by member and channel, and
+ * by address (its keyed hash, never the address). Kept apart from
+ * notification_channel so removing and re-adding a channel can't reset the
+ * limits. Rows over a day old are deleted by the index tick.
+ */
+export const notificationCodeSend = pgTable(
+  "notification_code_send",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    did: text("did").notNull(),
+    kind: text("kind").notNull(),
+    addressHash: text("address_hash").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("notification_code_send_did_idx").on(t.did, t.kind, t.sentAt),
+    index("notification_code_send_address_idx").on(t.addressHash, t.sentAt),
+  ],
+);
+
+/** Which notifications a member turned on, and where: a row means on. Everything is off by default. */
+export const notificationPref = pgTable(
+  "notification_pref",
+  {
+    did: text("did").notNull(),
+    /** "friend_photo", "group_photo" or "photo_comment". */
+    event: text("event").notNull(),
+    /** "email" or "sms". */
+    channel: text("channel").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.event, t.channel] })],
+);
+
+/**
+ * Notifications sent (or being sent), one per event, recipient and channel,
+ * so an event seen twice (foto-log's own write and Jetstream, a Pub/Sub
+ * redelivery) is sent once. Also counts each recipient's notifications for
+ * the daily cap. Pruned after 30 days by the index tick.
+ */
+export const notificationSent = pgTable(
+  "notification_sent",
+  {
+    eventKey: text("event_key").notNull(),
+    recipientDid: text("recipient_did").notNull(),
+    channel: text("channel").notNull(),
+    /** "sending", "sent", "failed" or "dropped" (over the daily cap). */
+    status: text("status").notNull(),
+    providerId: text("provider_id"),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.eventKey, t.recipientDid, t.channel] }),
+    index("notification_sent_recipient_idx").on(t.recipientDid, t.channel, t.sentAt),
+    index("notification_sent_sent_at_idx").on(t.sentAt),
+  ],
+);

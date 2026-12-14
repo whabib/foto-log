@@ -60,6 +60,12 @@ To get a SQL shell, use Cloud SQL Studio in the console. The instance has no pub
 | `db-password` | `DB_PASSWORD` | Password for database user `fotolog` |
 | `index-tick-secret` | `INDEX_TICK_SECRET` | 32 random bytes, hex (Cloud Scheduler's bearer token for `/api/index-tick`) |
 | `pds-invite-key` | `PDS_INVITE_KEY` | 32 random bytes, hex (signs requests to the PDS's invite service; see [pds.md](pds.md#the-invite-service)) |
+| `resend-api-key` | `RESEND_API_KEY` | Resend API key, sending access for `foto-log.com` only ([Notifications](#notifications)) |
+| `resend-webhook-secret` | `RESEND_WEBHOOK_SECRET` | Resend webhook signing secret (`whsec_…`) |
+| `twilio-account-sid` | `TWILIO_ACCOUNT_SID` | Twilio account SID (`AC…`) |
+| `twilio-auth-token` | `TWILIO_AUTH_TOKEN` | Twilio auth token (sends texts, checks inbound webhook signatures) |
+| `twilio-messaging-service-sid` | `TWILIO_MESSAGING_SERVICE_SID` | Twilio Messaging Service SID (`MG…`) that holds the A2P 10DLC number |
+| `notify-unsubscribe-key` | `NOTIFY_UNSUBSCRIBE_KEY` | 32 random bytes, base64 (signs one-click unsubscribe links) |
 
 All were generated directly into Secret Manager and never written to disk. Only the runtime service account can read them. Mounted as `:latest`, so a new version takes effect on the next deploy. See [auth.md](auth.md) for rotation.
 
@@ -103,6 +109,126 @@ gcloud scheduler jobs update http foto-log-index-tick --project=foto-log-app --l
 ```
 
 Check it with `gcloud scheduler jobs run foto-log-index-tick --project=foto-log-app --location=us-central1` and the `Index tick` lines in the Cloud Run logs. The token is stored in the job's config, so anyone who can view Cloud Scheduler jobs in the project can read it; it only lets them run the indexer.
+
+## Notifications
+
+Members can get an email or a text when a friend uploads a photo, a group they're in gets a photo, or someone comments on their photo (issue #136; settings at `/settings/notifications`). All the code is in `lib/notify/`, which imports nothing from `app/`, so the consumer can move to its own service later.
+
+```
+ postPhoto, Jetstream photo creates, signGuestbook
+        │ publishEvent (best effort)
+        ▼
+ Pub/Sub topic foto-log-notify-events ──► push subscription foto-log-notify-push (OIDC)
+        │                                        │
+        │ 5 failed deliveries                    ▼
+        ▼                               POST https://foto-log.com/api/notify/events
+ topic foto-log-notify-dead              fan out → prefs → verified channels → dedupe → daily cap
+                                                 ├─► Resend (email)
+                                                 └─► Twilio Messaging Service (texts)
+ Twilio inbound (STOP/START) ─► POST /api/notify/twilio  (X-Twilio-Signature)
+ Resend webhook (bounce/complaint) ─► POST /api/notify/resend  (svix signature)
+```
+
+- Tables: `notification_channel` (one email and one US number per member, encrypted, with an HMAC `address_hash` for webhook lookups), `notification_pref` (a row means on), `notification_sent` (one row per event × recipient × channel; dedupes redeliveries and counts the 10-a-day cap; rows over 30 days old are deleted by the index tick), `notification_code_send` (when confirmation codes went out, by member and by address hash, for the 1-a-minute and 5-an-hour limits; kept a day).
+- The push endpoint answers 503 when a provider has a retryable error (429, 5xx, timeout), so Pub/Sub redelivers with backoff; after 5 deliveries the message goes to `foto-log-notify-dead`. Malformed events are acked and logged.
+- Without `NOTIFY_TOPIC` (local dev) events are handled in-process. Without provider keys, messages are logged (`Notification email not sent` / `Notification text not sent`) instead of sent; in production those are WARNINGs.
+
+### Cloud Run settings for notifications
+
+| Env | Value |
+|---|---|
+| `NOTIFY_TOPIC` | `foto-log-notify-events` |
+| `NOTIFY_PUSH_AUDIENCE` | `https://foto-log.com/api/notify/events` |
+| `NOTIFY_PUSH_SERVICE_ACCOUNT` | `foto-log-notify-push@foto-log-app.iam.gserviceaccount.com` |
+| `NOTIFY_EMAIL_FROM` (optional) | defaults to `Foto-log <notifications@foto-log.com>` |
+| Secrets | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID`, `NOTIFY_UNSUBSCRIBE_KEY` |
+
+### Setup (run once, after the PR is merged and deployed)
+
+The migration runs on deploy. Until the commands below are run, publishing fails quietly (a WARNING per event) and nothing is sent; the settings page still works, and confirmation codes are only logged until the provider secrets exist.
+
+```sh
+P=foto-log-app
+WEB_SA=foto-log-web@$P.iam.gserviceaccount.com
+PUSH_SA=foto-log-notify-push@$P.iam.gserviceaccount.com
+PROJECT_NUMBER=$(gcloud projects describe $P --format='value(projectNumber)')
+PUBSUB_SA=service-$PROJECT_NUMBER@gcp-sa-pubsub.iam.gserviceaccount.com
+
+# Topics, and the web service may publish to the events topic only.
+gcloud services enable pubsub.googleapis.com --project=$P
+gcloud pubsub topics create foto-log-notify-events --project=$P
+gcloud pubsub topics create foto-log-notify-dead --project=$P
+gcloud pubsub topics add-iam-policy-binding foto-log-notify-events --project=$P \
+  --member=serviceAccount:$WEB_SA --role=roles/pubsub.publisher
+
+# The identity Pub/Sub signs push requests as. Pub/Sub's own agent must be able to mint its tokens.
+gcloud iam service-accounts create foto-log-notify-push --project=$P --display-name="Pub/Sub push to foto-log notifications"
+gcloud iam service-accounts add-iam-policy-binding $PUSH_SA --project=$P \
+  --member=serviceAccount:$PUBSUB_SA --role=roles/iam.serviceAccountTokenCreator
+
+# Push subscription through the load balancer (the run.app URL is closed to the internet),
+# with a dead-letter topic after 5 tries and backoff between retries.
+gcloud pubsub subscriptions create foto-log-notify-push --project=$P --topic=foto-log-notify-events \
+  --push-endpoint=https://foto-log.com/api/notify/events \
+  --push-auth-service-account=$PUSH_SA --push-auth-token-audience=https://foto-log.com/api/notify/events \
+  --ack-deadline=60 --message-retention-duration=1d \
+  --min-retry-delay=10s --max-retry-delay=600s \
+  --dead-letter-topic=foto-log-notify-dead --max-delivery-attempts=5
+# Pub/Sub's agent forwards to the dead-letter topic and acks on the subscription.
+gcloud pubsub topics add-iam-policy-binding foto-log-notify-dead --project=$P \
+  --member=serviceAccount:$PUBSUB_SA --role=roles/pubsub.publisher
+gcloud pubsub subscriptions add-iam-policy-binding foto-log-notify-push --project=$P \
+  --member=serviceAccount:$PUBSUB_SA --role=roles/pubsub.subscriber
+# Somewhere to look at dead letters (kept 7 days).
+gcloud pubsub subscriptions create foto-log-notify-dead-sub --project=$P --topic=foto-log-notify-dead \
+  --message-retention-duration=7d
+
+# Secrets. Paste each provider value when prompted (read -s keeps it off the screen and out of history).
+openssl rand -base64 32 | tr -d '\n' | gcloud secrets create notify-unsubscribe-key --project=$P --data-file=-
+for s in resend-api-key resend-webhook-secret twilio-account-sid twilio-auth-token twilio-messaging-service-sid; do
+  read -rs -p "$s: " v; echo
+  printf %s "$v" | gcloud secrets create $s --project=$P --data-file=-
+done
+for s in notify-unsubscribe-key resend-api-key resend-webhook-secret twilio-account-sid twilio-auth-token twilio-messaging-service-sid; do
+  gcloud secrets add-iam-policy-binding $s --project=$P \
+    --member=serviceAccount:$WEB_SA --role=roles/secretmanager.secretAccessor
+done
+
+gcloud run services update foto-log-web --project=$P --region=us-central1 \
+  --update-env-vars=NOTIFY_TOPIC=foto-log-notify-events,NOTIFY_PUSH_AUDIENCE=https://foto-log.com/api/notify/events,NOTIFY_PUSH_SERVICE_ACCOUNT=$PUSH_SA \
+  --update-secrets=NOTIFY_UNSUBSCRIBE_KEY=notify-unsubscribe-key:latest,RESEND_API_KEY=resend-api-key:latest,RESEND_WEBHOOK_SECRET=resend-webhook-secret:latest,TWILIO_ACCOUNT_SID=twilio-account-sid:latest,TWILIO_AUTH_TOKEN=twilio-auth-token:latest,TWILIO_MESSAGING_SERVICE_SID=twilio-messaging-service-sid:latest
+```
+
+Dead letters: `gcloud pubsub subscriptions pull foto-log-notify-dead-sub --project=foto-log-app --limit=10` (add `--auto-ack` to clear them). A log-based alert like the index-tick one can count `Notification send failed` WARNINGs.
+
+### Resend
+
+1. In Resend, add the domain `foto-log.com` (region us-east-1). Resend shows the exact records; add them in **Route 53** (hosted zone for foto-log.com), typically:
+
+   | Name | Type | Value |
+   |---|---|---|
+   | `resend._domainkey.foto-log.com` | TXT | the DKIM public key Resend shows (`p=MIGf…`) |
+   | `send.foto-log.com` | MX | `10 feedback-smtp.us-east-1.amazonses.com` |
+   | `send.foto-log.com` | TXT | `"v=spf1 include:amazonses.com ~all"` |
+   | `_dmarc.foto-log.com` | TXT | `"v=DMARC1; p=none; rua=mailto:abuse@foto-log.com"` (skip if one exists) |
+
+   With the AWS CLI, for each record (`ZONE` from `aws route53 list-hosted-zones-by-name --dns-name foto-log.com`):
+
+   ```sh
+   aws route53 change-resource-record-sets --hosted-zone-id ZONE --change-batch '{"Changes":[{"Action":"UPSERT","ResourceRecordSet":{
+     "Name":"send.foto-log.com","Type":"TXT","TTL":300,"ResourceRecords":[{"Value":"\"v=spf1 include:amazonses.com ~all\""}]}}]}'
+   ```
+
+   Then press Verify in Resend.
+2. Create an API key with **Sending access** for `foto-log.com` only; that's `resend-api-key`.
+3. Add a webhook to `https://foto-log.com/api/notify/resend` for `email.bounced` and `email.complained`; its signing secret is `resend-webhook-secret`.
+
+### Twilio
+
+1. The Messaging Service (with the A2P 10DLC campaign's number) gives `twilio-messaging-service-sid`; the account's SID and auth token are the other two secrets.
+2. In the Messaging Service's **Integration**, set "Send a webhook" with request URL `https://foto-log.com/api/notify/twilio` (HTTP POST). The URL must be exactly this: Twilio signs it, and the route checks the signature against it.
+3. In **Opt-Out Management**, keep Advanced Opt-Out on (STOP, START and HELP replies). The HELP reply can say: "Foto-log notifications. Help: abuse@foto-log.com. Msg & data rates may apply. Reply STOP to opt out."
+4. For the campaign's screenshots: the consent wording is on `/settings/notifications` under the mobile number field, with links to `/privacy` (SMS section) and `/terms#sms-terms`.
 
 ## CI/CD
 

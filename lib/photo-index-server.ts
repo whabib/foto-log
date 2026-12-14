@@ -18,6 +18,7 @@ import {
 import { assertValidPhotoRecord, type PhotoRecord } from "@/lib/photo-record";
 import { deletePhotoAfterPost, scanPhotos } from "@/lib/photos/server";
 import { pruneViewTokens } from "@/lib/views-server";
+import { photoCreatedOnJetstream } from "@/lib/notify/producers-server";
 import { log } from "@/lib/log";
 
 const CURSOR_KEY = "jetstream_cursor";
@@ -59,8 +60,11 @@ export async function unindexPhoto(did: string, rkey: string): Promise<void> {
   await db.delete(photoIndex).where(and(eq(photoIndex.did, did), eq(photoIndex.rkey, rkey)));
 }
 
-/** Indexes a record seen on Jetstream if it's a valid photo, or removes it if it isn't anymore. */
-async function applyPut(did: string, rkey: string, cid: string, json: unknown): Promise<void> {
+/**
+ * Indexes a record seen on Jetstream if it's a valid photo, or removes it if
+ * it isn't anymore. Returns the record if it was valid.
+ */
+async function applyPut(did: string, rkey: string, cid: string, json: unknown): Promise<PhotoRecord | null> {
   const { jsonToLex } = await import("@atproto/lexicon");
   let record: unknown;
   try {
@@ -68,9 +72,10 @@ async function applyPut(did: string, rkey: string, cid: string, json: unknown): 
     assertValidPhotoRecord(rkey, record);
   } catch {
     await unindexPhoto(did, rkey);
-    return;
+    return null;
   }
   await indexPhoto(did, rkey, cid, record);
+  return record;
 }
 
 /** Indexes a Friends/Favorites record seen on Jetstream if it's valid, or removes it if it isn't anymore. */
@@ -363,7 +368,13 @@ async function catchUp(): Promise<CatchUpResult> {
             if (change) {
               changes++;
               if (change.kind === "delete") await unindexPhoto(change.did, change.rkey);
-              else await applyPut(change.did, change.rkey, change.cid, change.record);
+              else {
+                const record = await applyPut(change.did, change.rkey, change.cid, change.record);
+                // New photos only (not edits); members only, since indexPhoto skipped anyone else.
+                if (record && change.created && members.has(change.did)) {
+                  await photoCreatedOnJetstream(change.did, change.rkey, record.createdAt);
+                }
+              }
             }
             if (memberListChange) {
               changes++;

@@ -33,6 +33,7 @@ export default async function DeleteAccountPage() {
           <p>Deleting your Fotolog removes it from Fotolog right away:</p>
           <ul>
             <li>your pages, Fotolog name, page settings and location</li>
+            <li>your notification email address, mobile number and settings</li>
             {group && (
               <li>
                 this group, and its {members === 1 ? "1 member" : `${members.toLocaleString("en-US")} members`}{" "}

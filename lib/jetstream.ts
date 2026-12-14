@@ -34,7 +34,8 @@ export function jetstreamUrl(base: string, cursorUs: number | null): string {
 
 /** A change to a com.foto-log.photo record, from one Jetstream event. */
 export type PhotoChange =
-  | { kind: "put"; did: string; rkey: string; cid: string; record: unknown }
+  /** `created`: a new record, not an update to one; only new photos notify (#136). */
+  | { kind: "put"; did: string; rkey: string; cid: string; record: unknown; created: boolean }
   | { kind: "delete"; did: string; rkey: string };
 
 type JetstreamEvent = {
@@ -64,7 +65,7 @@ export function photoChange(event: unknown): PhotoChange | null {
   if (collection !== PHOTO_COLLECTION || typeof rkey !== "string") return null;
   if (operation === "delete") return { kind: "delete", did: e.did, rkey };
   if ((operation === "create" || operation === "update") && typeof cid === "string" && record) {
-    return { kind: "put", did: e.did, rkey, cid, record };
+    return { kind: "put", did: e.did, rkey, cid, record, created: operation === "create" };
   }
   return null;
 }

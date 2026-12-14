@@ -45,8 +45,9 @@ describe("photoChange", () => {
       rkey: "2026-11-15-01",
       cid: "bafy",
       record: { a: 1 },
+      created: true,
     });
-    expect(photoChange(commit("update", { cid: "bafy", record: { a: 1 } }))?.kind).toBe("put");
+    expect(photoChange(commit("update", { cid: "bafy", record: { a: 1 } }))).toMatchObject({ kind: "put", created: false });
     expect(photoChange(commit("delete"))).toEqual({ kind: "delete", did, rkey: "2026-11-15-01" });
   });
 
