@@ -11,13 +11,21 @@ foto-log signs people in with their existing ATProto account (Bluesky or any oth
 
 ## Scopes
 
-Defined in `lib/oauth/scopes.ts`. We ask for granular permissions first:
+Defined in `lib/oauth/scopes.ts`, in three tiers, best first:
 
-```
-atproto repo:com.foto-log.photo repo:app.bsky.feed.post repo:app.bsky.feed.threadgate blob:image/*
-```
+1. The `com.foto-log.authFull` permission set (foto-log's own record types; see [lexicon.md](lexicon.md)), plus what can't go in a set:
+   ```
+   atproto include:com.foto-log.authFull repo:app.bsky.feed.post repo:app.bsky.feed.threadgate blob:image/* account:email
+   ```
+2. The same permissions listed one by one, for servers that can't resolve the set:
+   ```
+   atproto repo:com.foto-log.photo repo:com.foto-log.profile repo:com.foto-log.friend repo:app.bsky.feed.post repo:app.bsky.feed.threadgate blob:image/* account:email
+   ```
+3. `atproto transition:generic transition:email`, for servers without granular scopes.
 
-That's enough to write photo records, the Bluesky post that shares each photo, guestbook replies, threadgates (to close a guestbook), and image uploads, and nothing else. If the user's authorization server rejects that with `invalid_scope` (whether up front at PAR or later at the callback), we retry once with `atproto transition:generic`. The client metadata declares both.
+That's enough to write photo records, profiles and Friends/Favorites lists, the Bluesky post that shares each photo, guestbook replies, threadgates (to close a guestbook), and image uploads, and nothing else. If the user's authorization server rejects a tier with `invalid_scope` (whether up front at PAR or later at the callback), we retry with the next. The client metadata declares every scope in all three.
+
+`account:email` (read only; `transition:email` in the fallback) lets `com.atproto.server.getSession` return the account's email. It's used only to prefill the email field on Settings → Notifications (`lib/pds-email-server.ts`), when no notification email is set, with a 3-second timeout. It isn't stored or logged, and the member still confirms it with a code. Sessions from before the permission was added keep working without it: the library doesn't check granted scopes on restore, and the PDS just leaves `email` out, so the field stays empty until the member next signs in.
 
 ## Client
 
