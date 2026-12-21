@@ -53,8 +53,20 @@ export function formatSms(input: MessageInput): string {
   return `${SMS_PREFIX} ${headline(input)} ${input.photoUrl}`;
 }
 
+/** The logo (the "FOTO-LOG" wordmark) at 2x, opaque white so it stays visible in dark-mode mail clients. */
+export const EMAIL_LOGO_PATH = "/email-logo.png";
+
+/** Opens an email body: the logo, linked to the home page, as in the site header. */
+function emailStart(siteUrl: string): string {
+  const home = escapeHtml(siteUrl);
+  return `<!DOCTYPE html>
+<html><body style="font-family: Verdana, Arial, sans-serif; font-size: 14px; font-weight: normal; color: #222;">
+<div style="padding: 0 0 12px; margin: 0 0 16px; border-bottom: 1px solid #ddd;"><a href="${home}/" style="text-decoration: none;"><img src="${home}${EMAIL_LOGO_PATH}" width="135" height="28" alt="Foto-log" style="display: block; border: 0;"></a></div>
+`;
+}
+
 /** The email for `input`, with links to change settings and to unsubscribe from this kind of email. */
-export function formatEmail(input: MessageInput, links: { settingsUrl: string; unsubscribeUrl: string }): EmailMessage {
+export function formatEmail(input: MessageInput, links: { siteUrl: string; settingsUrl: string; unsubscribeUrl: string }): EmailMessage {
   const subject = headline(input);
   const comment = input.type === "photo_comment" ? input.text.trim() : null;
   const footerText =
@@ -65,9 +77,7 @@ export function formatEmail(input: MessageInput, links: { settingsUrl: string; u
   if (comment) lines.push(`"${comment}"`, "");
   lines.push(`See the photo: ${input.photoUrl}`, "", "--", footerText);
   const text = lines.join("\n");
-  const html = `<!DOCTYPE html>
-<html><body style="font-family: Verdana, Arial, sans-serif; font-size: 14px; color: #222;">
-<p><strong>${escapeHtml(subject)}.</strong></p>
+  const html = `${emailStart(links.siteUrl)}<p>${escapeHtml(subject)}.</p>
 ${comment ? `<blockquote style="margin: 0 0 1em; padding-left: 0.8em; border-left: 3px solid #ccc; white-space: pre-wrap;">${escapeHtml(comment)}</blockquote>\n` : ""}<p><a href="${escapeHtml(input.photoUrl)}">See the photo</a></p>
 <hr style="border: 0; border-top: 1px solid #ddd;">
 <p style="font-size: 12px; color: #666;">You're getting this because you turned on this notification on Foto-log.<br>
@@ -77,15 +87,13 @@ ${comment ? `<blockquote style="margin: 0 0 1em; padding-left: 0.8em; border-lef
 }
 
 /** The confirmation-code email. */
-export function codeEmail(code: string): EmailMessage {
+export function codeEmail(code: string, siteUrl: string): EmailMessage {
   const subject = `Your Foto-log code is ${code}`;
   const text =
     `Your Foto-log confirmation code is ${code}.\n\n` +
     `Enter it on the Notifications page to get notifications at this address. It works for 10 minutes.\n\n` +
     `If you didn't ask for this, you can ignore this email.\n`;
-  const html = `<!DOCTYPE html>
-<html><body style="font-family: Verdana, Arial, sans-serif; font-size: 14px; color: #222;">
-<p>Your Foto-log confirmation code is</p>
+  const html = `${emailStart(siteUrl)}<p>Your Foto-log confirmation code is</p>
 <p style="font-size: 24px; letter-spacing: 4px;"><strong>${escapeHtml(code)}</strong></p>
 <p>Enter it on the Notifications page to get notifications at this address. It works for 10 minutes.</p>
 <p style="font-size: 12px; color: #666;">If you didn't ask for this, you can ignore this email.</p>

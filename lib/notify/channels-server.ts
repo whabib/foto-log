@@ -18,6 +18,7 @@ import {
 } from "./codes";
 import { type Channel, CHANNELS, type EventType, EVENT_TYPES, isChannel, isEventType } from "./kinds";
 import { codeEmail, codeSms } from "./messages";
+import { siteUrl } from "./links-server";
 import { sendEmail, sendSms } from "./senders-server";
 import type { UnsubscribeTarget } from "./unsubscribe";
 
@@ -178,7 +179,7 @@ export async function sendChannelCode(did: string, kind: Channel, typed: string)
     await db.insert(notificationCodeSend).values({ did, kind, addressHash: hash, sentAt: now });
 
     const code = newCode();
-    const sent = kind === "email" ? await sendEmail(address, codeEmail(code)) : await sendSms(address, codeSms(code));
+    const sent = kind === "email" ? await sendEmail(address, codeEmail(code, siteUrl())) : await sendSms(address, codeSms(code));
     if (!sent.ok) {
       log.warn("Couldn't send a notification code", {
         did,

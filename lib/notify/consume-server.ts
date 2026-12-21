@@ -17,7 +17,7 @@ import { channelsOf, markSmsOptedOut } from "./channels-server";
 import { absoluteUrl } from "./config-server";
 import { eventKey, type NotifyEvent } from "./events";
 import { type Channel, isChannel } from "./kinds";
-import { settingsUrl, unsubscribeUrls } from "./links-server";
+import { settingsUrl, siteUrl, unsubscribeUrls } from "./links-server";
 import { formatEmail, formatSms, type MessageInput } from "./messages";
 import { type Candidate, type Delivery, planDeliveries, withinDailyLimit } from "./plan";
 import { sendEmail, sendSms } from "./senders-server";
@@ -221,7 +221,7 @@ async function deliver(key: string, event: NotifyEvent, d: Delivery, message: Me
   let result;
   if (d.channel === "email") {
     const unsubscribe = unsubscribeUrls({ did: d.did, channel: "email", event: event.type });
-    result = await sendEmail(d.address, formatEmail(message, { settingsUrl: settingsUrl(), unsubscribeUrl: unsubscribe.page }), {
+    result = await sendEmail(d.address, formatEmail(message, { siteUrl: siteUrl(), settingsUrl: settingsUrl(), unsubscribeUrl: unsubscribe.page }), {
       unsubscribeUrl: unsubscribe.oneClick,
       idempotencyKey: `${key}/${d.did}`,
     });

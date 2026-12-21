@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { codeSms, cut, formatEmail, formatSms, headline } from "./messages";
+import { codeEmail, codeSms, cut, formatEmail, formatSms, headline } from "./messages";
 
 const url = "https://foto-log.com/@alice/2026-12-11";
-const links = { settingsUrl: "https://foto-log.com/settings/notifications", unsubscribeUrl: "https://foto-log.com/unsubscribe?t=x" };
+const links = { siteUrl: "https://foto-log.com", settingsUrl: "https://foto-log.com/settings/notifications", unsubscribeUrl: "https://foto-log.com/unsubscribe?t=x" };
 
 describe("headline", () => {
   it("says what happened", () => {
@@ -56,5 +56,22 @@ describe("formatEmail", () => {
       expect(body).toContain(links.settingsUrl);
       expect(body).toContain(links.unsubscribeUrl);
     }
+  });
+
+  it("starts with the logo linked to the home page, and the headline isn't bold", () => {
+    const m = formatEmail({ type: "friend_photo", actorName: "alice", photoUrl: url }, links);
+    expect(m.html).toContain('<a href="https://foto-log.com/"');
+    expect(m.html).toContain('src="https://foto-log.com/email-logo.png"');
+    expect(m.html).toContain('alt="Foto-log"');
+    expect(m.html).toContain("<p>Your friend alice uploaded a photo.</p>");
+    expect(m.html).not.toContain("<strong>");
+  });
+});
+
+describe("codeEmail", () => {
+  it("has the logo header too", () => {
+    const m = codeEmail("123456", "https://foto-log.com");
+    expect(m.html).toContain('src="https://foto-log.com/email-logo.png"');
+    expect(m.html).toContain("123456");
   });
 });

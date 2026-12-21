@@ -20,7 +20,7 @@ export const notifyConfig = {
     return process.env.RESEND_WEBHOOK_SECRET || undefined;
   },
   get emailFrom(): string {
-    return process.env.NOTIFY_EMAIL_FROM || "Foto-log <notifications@foto-log.com>";
+    return process.env.NOTIFY_EMAIL_FROM || "Foto-log <no-reply@foto-log.com>";
   },
   get twilio(): { accountSid: string; authToken: string; messagingServiceSid: string } | undefined {
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
