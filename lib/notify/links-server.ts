@@ -2,6 +2,9 @@ import "server-only";
 import { absoluteUrl, getUnsubscribeKey } from "./config-server";
 import { readUnsubscribeToken, type UnsubscribeTarget, unsubscribeToken } from "./unsubscribe";
 
+/** The site's home page, absolute (no trailing slash), for the email header. */
+export const siteUrl = () => absoluteUrl("");
+
 /** The settings page, absolute, for message footers. */
 export const settingsUrl = () => absoluteUrl("/settings/notifications");
 
