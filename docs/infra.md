@@ -140,7 +140,7 @@ Members can get an email or a text when a friend uploads a photo, a group they'r
 | `NOTIFY_TOPIC` | `foto-log-notify-events` |
 | `NOTIFY_PUSH_AUDIENCE` | `https://foto-log.com/api/notify/events` |
 | `NOTIFY_PUSH_SERVICE_ACCOUNT` | `foto-log-notify-push@foto-log-app.iam.gserviceaccount.com` |
-| `NOTIFY_EMAIL_FROM` (optional) | defaults to `Foto-log <notifications@foto-log.com>` |
+| `NOTIFY_EMAIL_FROM` (optional) | defaults to `Foto-log <no-reply@foto-log.com>` |
 | Secrets | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID`, `NOTIFY_UNSUBSCRIBE_KEY` |
 
 ### Setup (run once, after the PR is merged and deployed)
