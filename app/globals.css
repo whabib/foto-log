@@ -1559,28 +1559,129 @@ body:has(.member-theme) .account-menu li button:hover {
   margin: 0 0 16px;
 }
 
-.settings-nav ul {
+.settings-nav {
+  margin: 0 0 28px;
+}
+
+.settings-nav-row {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 20px;
   list-style: none;
-  margin: 0 0 28px;
+  margin: 0;
   padding: 0 0 12px;
   border-bottom: 1px solid var(--border);
 }
 
-.settings-nav a {
+.settings-nav-row a {
   color: var(--accent);
   text-decoration: none;
 }
 
-.settings-nav a:hover {
+.settings-nav-row a:hover {
   text-decoration: underline;
 }
 
-.settings-nav a[aria-current="page"] {
+.settings-nav-row a[aria-current="page"] {
   color: var(--fg);
   font-weight: 600;
+}
+
+/* On narrow screens the row of links becomes a menu button naming the current page. */
+.settings-nav-menu {
+  display: none;
+  position: relative;
+}
+
+.settings-nav-menu summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-nav-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-nav-current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Three bars, drawn with borders so they follow the text color. */
+.settings-nav-icon {
+  flex: none;
+  width: 16px;
+  height: 12px;
+  border-top: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  background: linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat;
+}
+
+.settings-nav-menu .caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+}
+
+.settings-nav-menu[open] .caret {
+  transform: rotate(180deg);
+}
+
+.settings-nav-menu ul {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+}
+
+.settings-nav-menu li a {
+  display: block;
+  padding: 12px 14px;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.settings-nav-menu li a:hover,
+.settings-nav-menu li a:focus-visible {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.settings-nav-menu li a[aria-current="page"] {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* The row of links needs about 700px to stay on one line. */
+@media (max-width: 720px) {
+  .settings-nav-row {
+    display: none;
+  }
+
+  .settings-nav-menu {
+    display: block;
+  }
 }
 
 .settings-page h2 {
