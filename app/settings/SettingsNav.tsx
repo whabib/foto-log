@@ -65,7 +65,14 @@ export default function SettingsNav() {
           <span className="settings-nav-current">{current.label}</span>
           <span className="caret" aria-hidden="true" />
         </summary>
-        <ul>{links}</ul>
+        {/* Close after picking a page, even the one you're already on. */}
+        <ul
+          onClick={(e) => {
+            if ((e.target as Element).closest("a") && ref.current) ref.current.open = false;
+          }}
+        >
+          {links}
+        </ul>
       </details>
     </nav>
   );
