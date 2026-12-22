@@ -40,11 +40,7 @@ export default function AboutPopup({
         }}
       >
         <div className="about-popup-head">
-          {avatar ? (
-            <CdnImg className="avatar" src={avatar} alt="" width={50} height={50} />
-          ) : (
-            <div className="avatar avatar-empty" aria-hidden="true" />
-          )}
+          {avatar && <CdnImg className="avatar" src={avatar} alt="" width={50} height={50} />}
           <h2 id="about-popup-title">{name}</h2>
         </div>
         <h3 className="about-popup-label">{source === "foto-log" ? "About Me" : "Bio"}</h3>
