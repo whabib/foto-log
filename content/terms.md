@@ -60,7 +60,7 @@ Foto-log may offer text messages (SMS) to your mobile phone, such as verificatio
 
 - **Brand:** Messages are sent by **Foto-log** (foto-log.com).
 - **Consent:** You'll get text messages only if you give us your phone number and agree to receive them. Agreeing isn't a condition of using Foto-log or of buying anything.
-- **What we send:** account verification codes, sign-in codes, account or security notices, and the notifications you turn on in Settings → Notifications (for example, when a friend uploads a photo or someone comments on your photo). We don't send marketing messages.
+- **What we send:** account verification codes, sign-in codes, account or security notices, and the notifications you turn on in Settings → Notifications (for example, when a friend uploads a photo, someone comments on your photo or someone replies to your comment). We don't send marketing messages.
 - **How often:** Message frequency varies with how you use your account and the notifications you choose, up to 10 messages a day for each kind of notification.
 - **Cost:** **Message and data rates may apply.** Check with your mobile carrier for details of your plan.
 - **Opting out:** Reply **STOP** to any message to stop receiving texts from Foto-log. We'll send one message confirming you've opted out, and then no more. To start again, reply **START**.

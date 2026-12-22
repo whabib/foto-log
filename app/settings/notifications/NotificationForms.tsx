@@ -169,7 +169,7 @@ export function ChannelSettings({
     body = (
       <>
         <p>
-          <strong>{channel.address}</strong>: you replied STOP, so we won&apos;t text this number. Text{" "}
+          {channel.address}: you replied STOP, so we won&apos;t text this number. Text{" "}
           <strong>START</strong> to Foto-log&apos;s number to turn texts back on.
         </p>
         <div className="channel-actions">
@@ -184,7 +184,7 @@ export function ChannelSettings({
           <span className="channel-ok" aria-hidden="true">
             ✓
           </span>{" "}
-          <strong>{channel.address}</strong> is confirmed.
+          {channel.address} is confirmed.
         </p>
         {kind === "sms" && (
           <p className="hint">Reply STOP to any message to opt out, or HELP for help. Message and data rates may apply.</p>

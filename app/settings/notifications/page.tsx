@@ -27,16 +27,20 @@ export default async function NotificationsPage() {
       <h2 id="notifications-heading">Notifications</h2>
       <p className="muted">Get an email or a text when something happens on Foto-log. Everything is off until you turn it on.</p>
 
-      <h3>Where to send them</h3>
-      {(["email", "sms"] as const).map((kind) => {
-        const channel = settings.channels[kind] ?? null;
-        // Keyed by what's saved, so a change (a new address, a code sent, confirmed) starts the editor fresh.
-        const key = channel ? `${kind}:${channel.address}:${channel.verified}:${channel.codePending}` : kind;
-        return <ChannelSettings key={key} kind={kind} channel={channel} suggestion={kind === "email" ? suggestion : null} />;
-      })}
+      <section className="notification-box" aria-labelledby="channels-heading">
+        <h3 id="channels-heading">Where to send them</h3>
+        {(["email", "sms"] as const).map((kind) => {
+          const channel = settings.channels[kind] ?? null;
+          // Keyed by what's saved, so a change (a new address, a code sent, confirmed) starts the editor fresh.
+          const key = channel ? `${kind}:${channel.address}:${channel.verified}:${channel.codePending}` : kind;
+          return <ChannelSettings key={key} kind={kind} channel={channel} suggestion={kind === "email" ? suggestion : null} />;
+        })}
+      </section>
 
-      <h3>What to send</h3>
-      <PreferenceTable prefs={settings.prefs} verified={verified} />
+      <section className="notification-box" aria-labelledby="prefs-heading">
+        <h3 id="prefs-heading">What to send</h3>
+        <PreferenceTable prefs={settings.prefs} verified={verified} />
+      </section>
     </section>
   );
 }

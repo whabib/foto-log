@@ -38,7 +38,29 @@ export type PhotoCommentEvent = {
   at: string;
 };
 
-export type NotifyEvent = FriendPhotoEvent | GroupPhotoEvent | PhotoCommentEvent;
+export type CommentReplyEvent = {
+  type: "comment_reply";
+  /** Who replied. */
+  actorDid: string;
+  /** The photo's owner, whose guestbook it is. */
+  ownerDid: string;
+  /** The rkey of the photo's Bluesky post, in the owner's repo. */
+  postRkey: string;
+  /** The guestbook entry replied to; its author is the one notified. */
+  parentUri: string;
+  /** The reply (a Bluesky reply) in the replier's repo. */
+  commentUri: string;
+  text: string;
+  at: string;
+};
+
+export type NotifyEvent = FriendPhotoEvent | GroupPhotoEvent | PhotoCommentEvent | CommentReplyEvent;
+
+/** The DID whose repo an at:// URI is in, or null if it isn't one. */
+export function didOfAtUri(uri: string): string | null {
+  const m = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\//.exec(uri);
+  return m ? m[1] : null;
+}
 
 /** The longest comment text carried in an event; Bluesky posts are shorter. */
 const MAX_TEXT = 3000;
@@ -60,6 +82,8 @@ export function eventKey(event: NotifyEvent): string {
       return `group_photo:at://${event.groupDid}/com.foto-log.photo/${event.rkey}`;
     case "photo_comment":
       return `photo_comment:${event.commentUri}`;
+    case "comment_reply":
+      return `comment_reply:${event.commentUri}`;
   }
 }
 
@@ -92,6 +116,31 @@ export function parseEvent(value: unknown): NotifyEvent | null {
         actorDid: v.actorDid,
         ownerDid: v.ownerDid,
         postRkey: v.postRkey,
+        commentUri: v.commentUri,
+        text: v.text,
+        at: v.at,
+      };
+    case "comment_reply":
+      if (
+        !isDid(v.actorDid) ||
+        !isDid(v.ownerDid) ||
+        !isRkey(v.postRkey) ||
+        typeof v.parentUri !== "string" ||
+        !AT_URI_RE.test(v.parentUri) ||
+        typeof v.commentUri !== "string" ||
+        !AT_URI_RE.test(v.commentUri) ||
+        typeof v.text !== "string" ||
+        v.text.length > MAX_TEXT ||
+        !isTime(v.at)
+      ) {
+        return null;
+      }
+      return {
+        type: "comment_reply",
+        actorDid: v.actorDid,
+        ownerDid: v.ownerDid,
+        postRkey: v.postRkey,
+        parentUri: v.parentUri,
         commentUri: v.commentUri,
         text: v.text,
         at: v.at,

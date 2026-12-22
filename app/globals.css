@@ -2576,8 +2576,23 @@ body:has(.member-theme) .account-menu li button:hover {
 
 /* Settings → Notifications: channels, then the table of what goes where. */
 .notification-settings h3 {
-  margin: 8px 0 -8px;
+  margin: 0;
   font-size: 1.0625rem;
+}
+
+/* "Where to send them" and "What to send", each in a light box. */
+.notification-box {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px 20px 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.notification-box > .settings-form {
+  margin-top: 0;
 }
 
 .channel-settings h4 {
@@ -2614,6 +2629,7 @@ body:has(.member-theme) .account-menu li button:hover {
 .channel-actions {
   display: flex;
   gap: 16px;
+  margin-top: 8px;
 }
 
 .channel-ok {

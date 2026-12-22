@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eventKey, freshEnough, parseEvent, parsePushBody } from "./events";
+import { didOfAtUri, eventKey, freshEnough, parseEvent, parsePushBody } from "./events";
 
 const alice = "did:plc:alice234567890abcdefghij";
 const group = "did:plc:group234567890abcdefghij";
@@ -82,5 +82,37 @@ describe("freshEnough", () => {
     expect(freshEnough("2026-12-11T00:00:00Z", now)).toBe(true);
     expect(freshEnough("2026-12-10T11:59:00Z", now)).toBe(false);
     expect(freshEnough("garbage", now)).toBe(false);
+  });
+});
+
+describe("comment_reply", () => {
+  const bob = "did:plc:bob23456789abcdefghijklm";
+  const reply = {
+    type: "comment_reply",
+    actorDid: alice,
+    ownerDid: group,
+    postRkey: "3lbxyz",
+    parentUri: `at://${bob}/app.bsky.feed.post/3lbparent`,
+    commentUri: `at://${alice}/app.bsky.feed.post/3lbreply`,
+    text: "Thanks!",
+    at,
+  };
+
+  it("parses, keyed by the reply", () => {
+    const event = parseEvent(reply);
+    expect(event).toEqual(reply);
+    expect(event && eventKey(event)).toBe(`comment_reply:at://${alice}/app.bsky.feed.post/3lbreply`);
+  });
+
+  it("refuses a missing or malformed parent", () => {
+    expect(parseEvent({ ...reply, parentUri: undefined })).toBeNull();
+    expect(parseEvent({ ...reply, parentUri: "https://bsky.app/x" })).toBeNull();
+    expect(parseEvent({ ...reply, text: "x".repeat(3001) })).toBeNull();
+  });
+
+  it("finds whose entry was replied to", () => {
+    expect(didOfAtUri(reply.parentUri)).toBe(bob);
+    expect(didOfAtUri("at://did:web:example.com/app.bsky.feed.post/1")).toBe("did:web:example.com");
+    expect(didOfAtUri("https://example.com")).toBeNull();
   });
 });
