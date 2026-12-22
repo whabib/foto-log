@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import MemberPage, { formatDay } from "@/app/components/MemberPage";
 import { loadMemberPage } from "@/lib/member-page-data";
+import { baseUrl } from "@/lib/config";
 import { imageUrl } from "@/lib/photos/urls";
 
 type Props = { params: Promise<{ actor: string; date: string }> };
@@ -14,7 +15,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: `${look.title} · ${formatDay(photo.record.displayDate)} · foto-log`,
     description: photo.record.caption,
-    openGraph: { images: [imageUrl(owner.did, photo.record.image.ref.toString())] },
+    openGraph: { images: [`${baseUrl}${imageUrl(owner.did, photo.record.image.ref.toString())}`] },
   };
 }
 

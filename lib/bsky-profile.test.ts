@@ -1,0 +1,59 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const resolveActor = vi.fn();
+const fetchFromRepo = vi.fn();
+vi.mock("@/lib/identity", () => ({ resolveActor: (d: string) => resolveActor(d) }));
+vi.mock("@/lib/repo-fetch", () => ({ fetchFromRepo: (a: unknown, u: (p: URL) => URL) => fetchFromRepo(a, u) }));
+
+const { blueskyProfile, profileFromRecord } = await import("./bsky-profile");
+
+const CID = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const avatarBlob = { $type: "blob", ref: { $link: CID }, mimeType: "image/jpeg", size: 1234 };
+
+describe("profileFromRecord", () => {
+  it("gives our thumbnail of the avatar blob and the trimmed description", () => {
+    expect(profileFromRecord("did:plc:abc", { avatar: avatarBlob, description: "  Hi there \n" })).toEqual({
+      avatar: `/api/blob/did%3Aplc%3Aabc/${CID}/thumb`,
+      description: "Hi there",
+    });
+  });
+
+  it("drops a missing, malformed or non-image avatar and an empty description", () => {
+    const none = { avatar: null, description: null };
+    expect(profileFromRecord("did:plc:abc", {})).toEqual(none);
+    expect(profileFromRecord("did:plc:abc", null)).toEqual(none);
+    expect(profileFromRecord("did:plc:abc", { avatar: { ref: { $link: "../x" }, mimeType: "image/png" } })).toEqual(none);
+    expect(profileFromRecord("did:plc:abc", { avatar: { ...avatarBlob, mimeType: "text/html" }, description: " " })).toEqual(none);
+  });
+});
+
+describe("blueskyProfile", () => {
+  beforeEach(() => {
+    resolveActor.mockReset();
+    fetchFromRepo.mockReset();
+  });
+
+  it("reads app.bsky.actor.profile/self from the account's own PDS", async () => {
+    const actor = { did: "did:plc:one", handle: "one.eurosky.social", pds: new URL("https://pds.example.eu") };
+    resolveActor.mockResolvedValue(actor);
+    fetchFromRepo.mockResolvedValue({ res: json({ value: { avatar: avatarBlob, description: "Bio" } }), actor });
+    const profile = await blueskyProfile("did:plc:one");
+    expect(profile.description).toBe("Bio");
+    const url = fetchFromRepo.mock.calls[0][1](actor.pds) as URL;
+    expect(url.origin).toBe("https://pds.example.eu");
+    expect(url.pathname).toBe("/xrpc/com.atproto.repo.getRecord");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ repo: "did:plc:one", collection: "app.bsky.actor.profile", rkey: "self" });
+  });
+
+  it("caches an account with no profile, but not a failed read", async () => {
+    const actor = { did: "did:plc:two", handle: null, pds: new URL("https://pds.example.com") };
+    resolveActor.mockResolvedValue(actor);
+    fetchFromRepo.mockResolvedValueOnce({ res: json({ error: "InternalServerError" }, 500), actor });
+    expect(await blueskyProfile("did:plc:two")).toEqual({ avatar: null, description: null });
+    fetchFromRepo.mockResolvedValueOnce({ res: json({ error: "RecordNotFound" }, 400), actor });
+    expect(await blueskyProfile("did:plc:two")).toEqual({ avatar: null, description: null });
+    expect(await blueskyProfile("did:plc:two")).toEqual({ avatar: null, description: null });
+    expect(fetchFromRepo).toHaveBeenCalledTimes(2);
+  });
+});

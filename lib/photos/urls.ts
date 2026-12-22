@@ -57,17 +57,27 @@ export function parseActorParam(param: string): string | null {
   return isValidHandle(handle) ? handle : null;
 }
 
-/** Full-size image URL on Bluesky's CDN. */
+/**
+ * Path of foto-log's own copy of a full-size image (app/api/blob/[did]/[cid]),
+ * which fetches the blob from the owner's PDS and is cached by our CDN.
+ * Pages use it first and switch to Bluesky's CDN only if it fails to load
+ * (see fallbackImageUrl).
+ */
 export function imageUrl(did: string, cid: string): string {
-  return `https://cdn.bsky.app/img/feed_fullsize/plain/${did}/${cid}@jpeg`;
+  return blobProxyPath(did, cid);
 }
 
 /**
  * A member page image (title image, wallpaper, profile photo) from the
- * member's repo, served by the Bluesky CDN like photos.
+ * member's repo, served like photos.
  */
 export function memberImageUrl(did: string, cid: string): string {
   return imageUrl(did, cid);
+}
+
+/** Path of foto-log's own thumbnail of an image: the full-size copy, scaled down. */
+export function thumbnailUrl(did: string, cid: string): string {
+  return `${blobProxyPath(did, cid)}/thumb`;
 }
 
 /** The post's page on bsky.app. */
@@ -76,15 +86,9 @@ export function blueskyPostUrl(postUri: string): string | null {
   return m ? `https://bsky.app/profile/${m[1]}/post/${m[2]}` : null;
 }
 
-/** Thumbnail image URL on Bluesky's CDN. */
-export function thumbnailUrl(did: string, cid: string): string {
-  return `https://cdn.bsky.app/img/feed_thumbnail/plain/${did}/${cid}@jpeg`;
-}
-
 /**
- * Path of foto-log's image fallback proxy for a blob, which fetches it from
- * the owner's PDS (app/api/blob/[did]/[cid]). Pages use the Bluesky CDN
- * first and switch to this only if a CDN image fails to load.
+ * Path of foto-log's image proxy for a blob, which fetches it from the
+ * owner's PDS (app/api/blob/[did]/[cid]).
  */
 export function blobProxyPath(did: string, cid: string): string {
   // Encoded as path segments: a did:web can contain a percent escape of its
@@ -92,15 +96,36 @@ export function blobProxyPath(did: string, cid: string): string {
   return `/api/blob/${encodeURIComponent(did)}/${encodeURIComponent(cid)}`;
 }
 
-const CDN_IMAGE_RE = /^https:\/\/cdn\.bsky\.app\/img\/(?:feed_fullsize|feed_thumbnail)\/plain\/(did:[a-z]+:[A-Za-z0-9._:%-]+)\/([a-z0-9]+)@jpeg$/;
+/** Full-size image URL on Bluesky's CDN, the fallback for imageUrl. */
+export function cdnImageUrl(did: string, cid: string): string {
+  return `https://cdn.bsky.app/img/feed_fullsize/plain/${did}/${cid}@jpeg`;
+}
+
+/** Thumbnail image URL on Bluesky's CDN, the fallback for thumbnailUrl. */
+export function cdnThumbnailUrl(did: string, cid: string): string {
+  return `https://cdn.bsky.app/img/feed_thumbnail/plain/${did}/${cid}@jpeg`;
+}
+
+const PROXY_IMAGE_RE = /^\/api\/blob\/([^/?#]+)\/([a-z0-9]+)(\/thumb)?$/;
+const DID_RE = /^did:[a-z]+:[A-Za-z0-9._:%-]+$/;
 
 /**
- * The proxy path to fall back to for an image URL built by imageUrl,
- * thumbnailUrl or memberImageUrl, or null for any other URL.
+ * The Bluesky CDN URL to fall back to for an image path built by imageUrl,
+ * thumbnailUrl or memberImageUrl, or null for any other URL. Bluesky's CDN
+ * serves blobs from any PDS, so it can stand in when our copy can't be had
+ * (the member's PDS is down, say).
  */
 export function fallbackImageUrl(src: string): string | null {
-  const m = CDN_IMAGE_RE.exec(src);
-  return m ? blobProxyPath(m[1], m[2]) : null;
+  const m = PROXY_IMAGE_RE.exec(src);
+  if (!m) return null;
+  let did: string;
+  try {
+    did = decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+  if (!DID_RE.test(did)) return null;
+  return m[3] ? cdnThumbnailUrl(did, m[2]) : cdnImageUrl(did, m[2]);
 }
 
 /** Path of a member's member page, e.g. /@alice.bsky.social. */

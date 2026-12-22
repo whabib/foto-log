@@ -7,7 +7,7 @@ import { signIn } from "./actions";
 export const metadata: Metadata = { title: "Sign in · foto-log" };
 
 const ERRORS: Record<string, string> = {
-  invalid_handle: "We couldn't find that account. Enter a handle like yourname.bsky.social, or your Fotolog name.",
+  invalid_handle: "We couldn't find that account. Enter your full handle (like yourname.bsky.social or yourname.foto-log.com), or your Fotolog name.",
   resolve_failed: "We couldn't find that account. Check the handle and try again.",
   denied: "Sign-in was cancelled.",
   banned: "This account can't sign in to foto-log.",
@@ -31,9 +31,9 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </p>
       )}
       <p className="muted">
-        Use your Bluesky account, or any account on the AT Protocol. Your photos are stored wherever your
-        account is hosted (Bluesky if you are using a Bluesky account or here on Foto-log if you signed up
-        here).
+        Use any account on the AT Protocol: one from Bluesky, from another provider such as Eurosky or
+        Blacksky, one you host yourself, or a foto-log account. Your photos are stored wherever your account
+        is hosted.
       </p>
       {message && (
         <p className="error" role="alert">
@@ -46,7 +46,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           id="handle"
           name="handle"
           type="text"
-          placeholder="yourname.bsky.social"
+          placeholder="yourname.example.com"
           autoComplete="username"
           autoCapitalize="none"
           autoCorrect="off"
@@ -69,7 +69,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </>
       ) : (
         <p className="hint">
-          Don&rsquo;t have a Bluesky account? <Link href="/signup">Create a foto-log account</Link>.
+          Don&rsquo;t have an account yet? <Link href="/signup">Create a foto-log account</Link>.
         </p>
       )}
     </main>
