@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { fotologGroup, groupPost } from "@/lib/db/schema";
 import { log } from "@/lib/log";
-import { freshEnough } from "./events";
+import { didOfAtUri, freshEnough } from "./events";
 import { publishEvent } from "./publish-server";
 
 /*
@@ -62,4 +62,21 @@ export async function guestbookSigned(opts: {
   at: string;
 }): Promise<void> {
   await publishEvent({ type: "photo_comment", ...opts });
+}
+
+/**
+ * Someone replied to a guestbook entry on foto-log.com. Its author is told,
+ * unless they replied to themselves.
+ */
+export async function guestbookReplied(opts: {
+  actorDid: string;
+  ownerDid: string;
+  postRkey: string;
+  parentUri: string;
+  commentUri: string;
+  text: string;
+  at: string;
+}): Promise<void> {
+  if (didOfAtUri(opts.parentUri) === opts.actorDid) return;
+  await publishEvent({ type: "comment_reply", ...opts });
 }

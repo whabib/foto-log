@@ -9,6 +9,7 @@ describe("headline", () => {
     expect(headline({ type: "friend_photo", actorName: "alice", photoUrl: url })).toBe("Your friend alice uploaded a photo");
     expect(headline({ type: "group_photo", actorName: "bob", groupName: "cats", photoUrl: url })).toBe("bob posted a photo to cats");
     expect(headline({ type: "photo_comment", actorName: "carol", photoUrl: url, text: "hi" })).toBe("carol commented on your photo");
+    expect(headline({ type: "comment_reply", actorName: "dave", photoUrl: url, text: "hi" })).toBe("dave replied to your comment");
   });
 });
 
@@ -22,6 +23,12 @@ describe("formatSms", () => {
     expect(sms.startsWith('Foto-log: carol commented on your photo: "xxx')).toBe(true);
     expect(sms.endsWith(`…" ${url}`)).toBe(true);
     expect(sms.length).toBeLessThan(220);
+  });
+
+  it("quotes a reply the same way", () => {
+    expect(formatSms({ type: "comment_reply", actorName: "dave", photoUrl: url, text: "Thanks!" })).toBe(
+      `Foto-log: dave replied to your comment: "Thanks!" ${url}`,
+    );
   });
 
   it("the code text says how to opt out", () => {
@@ -47,6 +54,14 @@ describe("formatEmail", () => {
     expect(m.html).toContain("&lt;script&gt;");
     expect(m.html).toContain("&lt;b&gt;eve&lt;/b&gt;");
     expect(m.text).toContain('"<script>alert("x")</script>"');
+  });
+
+  it("includes the reply text in a reply email", () => {
+    const m = formatEmail({ type: "comment_reply", actorName: "dave", photoUrl: url, text: "Thanks <3" }, links);
+    expect(m.subject).toBe("dave replied to your comment");
+    expect(m.text).toContain('"Thanks <3"');
+    expect(m.html).toContain("Thanks &lt;3");
+    expect(m.html).toContain(url);
   });
 
   it("has the photo link and both footer links", () => {

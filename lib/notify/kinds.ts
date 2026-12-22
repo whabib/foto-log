@@ -8,7 +8,7 @@ export const CHANNELS = ["email", "sms"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 /** What a member can be notified about. */
-export const EVENT_TYPES = ["friend_photo", "group_photo", "photo_comment"] as const;
+export const EVENT_TYPES = ["friend_photo", "group_photo", "photo_comment", "comment_reply"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /** The settings table's rows, in order. */
@@ -16,6 +16,7 @@ export const EVENT_LABELS: Record<EventType, string> = {
   friend_photo: "Notify me when a friend uploads a photo",
   group_photo: "Notify me when a group I'm a member of gets a new photo",
   photo_comment: "Notify me when someone comments on my photo",
+  comment_reply: "Notify me when someone replies to a comment of mine",
 };
 
 export const CHANNEL_LABELS: Record<Channel, string> = { email: "Email", sms: "Text message" };

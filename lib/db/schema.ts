@@ -405,7 +405,7 @@ export const notificationPref = pgTable(
   "notification_pref",
   {
     did: text("did").notNull(),
-    /** "friend_photo", "group_photo" or "photo_comment". */
+    /** "friend_photo", "group_photo", "photo_comment" or "comment_reply". */
     event: text("event").notNull(),
     /** "email" or "sms". */
     channel: text("channel").notNull(),

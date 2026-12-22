@@ -4,7 +4,8 @@ import type { EventType } from "./kinds";
 export type MessageInput =
   | { type: "friend_photo"; actorName: string; photoUrl: string }
   | { type: "group_photo"; actorName: string; groupName: string; photoUrl: string }
-  | { type: "photo_comment"; actorName: string; photoUrl: string; text: string };
+  | { type: "photo_comment"; actorName: string; photoUrl: string; text: string }
+  | { type: "comment_reply"; actorName: string; photoUrl: string; text: string };
 
 export type EmailMessage = { subject: string; text: string; html: string };
 
@@ -42,12 +43,14 @@ export function headline(input: MessageInput): string {
       return `${name} posted a photo to ${cut(input.groupName, NAME_MAX)}`;
     case "photo_comment":
       return `${name} commented on your photo`;
+    case "comment_reply":
+      return `${name} replied to your comment`;
   }
 }
 
 /** The text message for `input`. */
 export function formatSms(input: MessageInput): string {
-  if (input.type === "photo_comment") {
+  if (input.type === "photo_comment" || input.type === "comment_reply") {
     return `${SMS_PREFIX} ${headline(input)}: "${cut(input.text, SMS_COMMENT_MAX)}" ${input.photoUrl}`;
   }
   return `${SMS_PREFIX} ${headline(input)} ${input.photoUrl}`;
@@ -68,7 +71,7 @@ function emailStart(siteUrl: string): string {
 /** The email for `input`, with links to change settings and to unsubscribe from this kind of email. */
 export function formatEmail(input: MessageInput, links: { siteUrl: string; settingsUrl: string; unsubscribeUrl: string }): EmailMessage {
   const subject = headline(input);
-  const comment = input.type === "photo_comment" ? input.text.trim() : null;
+  const comment = input.type === "photo_comment" || input.type === "comment_reply" ? input.text.trim() : null;
   const footerText =
     `You're getting this because you turned on this notification on Foto-log.\n` +
     `Change notifications: ${links.settingsUrl}\n` +
@@ -111,4 +114,5 @@ export const UNSUBSCRIBE_LABELS: Record<EventType, string> = {
   friend_photo: "emails when a friend uploads a photo",
   group_photo: "emails when a group you're a member of gets a new photo",
   photo_comment: "emails when someone comments on your photo",
+  comment_reply: "emails when someone replies to a comment of yours",
 };

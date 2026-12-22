@@ -15,7 +15,7 @@ import { log } from "@/lib/log";
 import { displayName, type MemberRef, memberPath, photoKeyPath } from "@/lib/photos/urls";
 import { channelsOf, markSmsOptedOut } from "./channels-server";
 import { absoluteUrl } from "./config-server";
-import { eventKey, type NotifyEvent } from "./events";
+import { didOfAtUri, eventKey, type NotifyEvent } from "./events";
 import { type Channel, isChannel } from "./kinds";
 import { settingsUrl, siteUrl, unsubscribeUrls } from "./links-server";
 import { formatEmail, formatSms, type MessageInput } from "./messages";
@@ -100,6 +100,29 @@ async function prepare(event: NotifyEvent): Promise<Prepared | null> {
           actorName: displayName(refOr(refs, event.actorDid)),
           groupName: displayName(group),
           photoUrl: absoluteUrl(photoKeyPath(group, event.rkey)),
+        },
+      };
+    }
+    case "comment_reply": {
+      const parentAuthor = didOfAtUri(event.parentUri);
+      if (!parentAuthor) return null;
+      const [photo] = await db
+        .select({ rkey: photoIndex.rkey })
+        .from(photoIndex)
+        .where(and(eq(photoIndex.did, event.ownerDid), eq(photoIndex.postRkey, event.postRkey)))
+        .limit(1);
+      const refs = await memberRefs([event.actorDid, event.ownerDid, parentAuthor]);
+      // Only members are told; the guestbook's photo must still be a member's.
+      if (!refs.has(parentAuthor) || !refs.has(event.ownerDid)) return null;
+      const owner = refOr(refs, event.ownerDid);
+      return {
+        recipients: [parentAuthor],
+        exclude: [event.actorDid],
+        message: {
+          type: "comment_reply",
+          actorName: displayName(refOr(refs, event.actorDid)),
+          photoUrl: absoluteUrl(photo ? photoKeyPath(owner, photo.rkey) : memberPath(owner)),
+          text: event.text,
         },
       };
     }

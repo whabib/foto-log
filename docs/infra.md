@@ -112,7 +112,7 @@ Check it with `gcloud scheduler jobs run foto-log-index-tick --project=foto-log-
 
 ## Notifications
 
-Members can get an email or a text when a friend uploads a photo, a group they're in gets a photo, or someone comments on their photo (issue #136; settings at `/settings/notifications`). All the code is in `lib/notify/`, which imports nothing from `app/`, so the consumer can move to its own service later.
+Members can get an email or a text when a friend uploads a photo, a group they're in gets a photo, someone comments on their photo, or someone replies to one of their comments (issue #136; settings at `/settings/notifications`). All the code is in `lib/notify/`, which imports nothing from `app/`, so the consumer can move to its own service later.
 
 ```
  postPhoto, Jetstream photo creates, signGuestbook
@@ -129,6 +129,7 @@ Members can get an email or a text when a friend uploads a photo, a group they'r
  Resend webhook (bounce/complaint) ─► POST /api/notify/resend  (svix signature)
 ```
 
+- Events: `friend_photo` (a member's new photo, to everyone with them on their Friends/Favorites list), `group_photo` (a group's new photo, to its members), `photo_comment` (a top-level guestbook entry signed on foto-log.com, to the photo's owner) and `comment_reply` (a reply signed on foto-log.com, to the author of the entry it answers). Comments and replies made in other apps don't notify. Nobody is told about their own action.
 - Tables: `notification_channel` (one email and one US number per member, encrypted, with an HMAC `address_hash` for webhook lookups), `notification_pref` (a row means on), `notification_sent` (one row per event × recipient × channel; dedupes redeliveries and counts the 10-a-day cap; rows over 30 days old are deleted by the index tick), `notification_code_send` (when confirmation codes went out, by member and by address hash, for the 1-a-minute and 5-an-hour limits; kept a day).
 - The push endpoint answers 503 when a provider has a retryable error (429, 5xx, timeout), so Pub/Sub redelivers with backoff; after 5 deliveries the message goes to `foto-log-notify-dead`. Malformed events are acked and logged.
 - Without `NOTIFY_TOPIC` (local dev) events are handled in-process. Without provider keys, messages are logged (`Notification email not sent` / `Notification text not sent`) instead of sent; in production those are WARNINGs.
