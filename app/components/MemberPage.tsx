@@ -58,7 +58,7 @@ export function storedPhotoPath(owner: Member, photo: StoredPhoto): string {
 export type MemberPageProps = {
   owner: Member;
   look: MemberPageLook;
-  /** The profile photo's URL: the member's foto-log photo, else their profile's avatar; null for the placeholder. */
+  /** The profile photo's URL: the member's foto-log photo, else their profile's avatar; null when there is none, which shows nothing. */
   avatar: string | null;
   /** The About Me (or the profile's bio) to show when the name is clicked, if any. */
   about?: ShownAbout | null;
@@ -134,14 +134,13 @@ export default function MemberPage(props: MemberPageProps) {
                 <Link href={memberPath(owner)}>{who}</Link>
               )}
             </h2>
-            <div className="about-me">
-              {avatar ? (
-                <CdnImg className="avatar" src={avatar} alt="" width={50} height={50} />
-              ) : (
-                <div className="avatar avatar-empty" aria-hidden="true" />
-              )}
-              {look.location && <p className="location">{look.location}</p>}
-            </div>
+            {/* No profile photo: show nothing in its place, and the location moves over. */}
+            {(avatar || look.location) && (
+              <div className="about-me">
+                {avatar && <CdnImg className="avatar" src={avatar} alt="" width={50} height={50} />}
+                {look.location && <p className="location">{look.location}</p>}
+              </div>
+            )}
             {props.group && (
               <GroupBox
                 groupDid={owner.did}
