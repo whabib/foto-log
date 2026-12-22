@@ -300,15 +300,22 @@ To check: `echo | openssl s_client -connect any-name.foto-log.com:443 -servernam
 
 The stock `caddy` image has no DNS providers, so `/pds/caddy-build/Dockerfile` builds `foto-log/caddy-gcdns:2.11.9`: Caddy v2.11.9 built with xcaddy with `github.com/caddy-dns/googleclouddns@v1.1.0`. `compose.yaml` uses it, with the label `com.centurylinklabs.watchtower.enable: "false"` so Watchtower doesn't swap it back to stock Caddy (it updates the other images as before). The installer's version is `compose.yaml.stock`.
 
-Caddy therefore doesn't update itself. To update it, change both versions in the Dockerfile, then:
+The final stage runs `apk upgrade --no-cache`, so a build picks up Alpine security fixes that the base image doesn't have yet (added 2026-12-22; the earlier Dockerfile is next to it as `Dockerfile.2026-11-30`).
+
+Caddy therefore doesn't update itself. To move to a new release, change the version in all three places in the Dockerfile (both `FROM` lines and `xcaddy build`). To pick up security fixes in Go or Alpine, rebuild even if the Caddy version is the same. Either way, keep the running image for rollback, then build with `--pull --no-cache`, so neither the base images nor the `apk upgrade` layer comes from an old cache:
 
 ```sh
-cd /pds/caddy-build && sudo docker build -t foto-log/caddy-gcdns:<version> .
-# set the new tag in /pds/compose.yaml, then
-sudo docker compose -f /pds/compose.yaml up -d caddy
+sudo docker tag foto-log/caddy-gcdns:<running version> foto-log/caddy-gcdns:<running version>-prev
+cd /pds/caddy-build && sudo docker build --pull --no-cache -t foto-log/caddy-gcdns:<version> .
+# check the config with the new image
+sudo docker run --rm -v /pds/caddy/etc/caddy:/etc/caddy:ro foto-log/caddy-gcdns:<version> caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+# set the new tag in /pds/compose.yaml if the version changed, then
+sudo docker compose -f /pds/compose.yaml up -d --no-deps caddy
 ```
 
-The build takes several minutes on the e2-small. `pdsadmin update` downloads a fresh `compose.yaml` from the PDS repo, which would put stock Caddy back and break the wildcard certificate: after running it, restore the `caddy` image and label.
+To roll back, tag the `-prev` image with the name `compose.yaml` uses and run the last command again.
+
+The build takes about 15 minutes on the e2-small. `pdsadmin update` downloads a fresh `compose.yaml` from the PDS repo, which would put stock Caddy back and break the wildcard certificate: after running it, restore the `caddy` image and label.
 
 ## Images in Cloud Storage
 

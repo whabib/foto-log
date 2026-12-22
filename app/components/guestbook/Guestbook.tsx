@@ -55,10 +55,9 @@ function Entries({
     <ol className={depth === 1 ? "guestbook-entries" : "entry-replies"}>
       {entries.map((e) => (
         <li key={e.uri} className="entry">
-          {e.author.avatar ? (
+          {/* No profile photo: no placeholder, so the entry's text starts at the left. */}
+          {e.author.avatar && (
             <CdnImg className="entry-avatar" src={e.author.avatar} alt="" width={36} height={36} loading="lazy" />
-          ) : (
-            <span className="entry-avatar avatar-empty" aria-hidden="true" />
           )}
           <div className="entry-body">
             <p className="byline">
