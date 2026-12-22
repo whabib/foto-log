@@ -39,3 +39,28 @@ describe("makeThumbnail", () => {
     await expect(makeThumbnail(new Uint8Array([0xff, 0xd8, 0xff, 0, 1, 2]))).rejects.toThrow();
   });
 });
+
+describe("withThumbnailSlot", () => {
+  it("runs one at a time, queues a few, and turns away the rest", async () => {
+    const { withThumbnailSlot, ThumbnailBusy } = await import("./blob-thumb");
+    let running = 0;
+    let most = 0;
+    const release: (() => void)[] = [];
+    const job = () =>
+      withThumbnailSlot(async () => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise<void>((r) => release.push(r));
+        running--;
+        return "done";
+      });
+    const jobs = Array.from({ length: 25 }, job); // 1 running + 24 waiting
+    await expect(job()).rejects.toBeInstanceOf(ThumbnailBusy);
+    while (release.length || running) {
+      await new Promise((r) => setTimeout(r, 0));
+      release.shift()?.();
+    }
+    expect(await Promise.all(jobs)).toEqual(Array(25).fill("done"));
+    expect(most).toBe(1);
+  });
+});

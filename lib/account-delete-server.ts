@@ -3,6 +3,7 @@ import type { Agent } from "@atproto/api";
 import { and, eq, gt, isNull, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { cache } from "react";
+import { forgetBlobAccess } from "@/lib/blob-proxy-server";
 import { getDb } from "@/lib/db";
 import {
   closedMember,
@@ -115,6 +116,7 @@ export async function forgetMember(did: string): Promise<void> {
     await tx.delete(notificationSent).where(eq(notificationSent.recipientDid, did));
     await tx.delete(notificationCodeSend).where(eq(notificationCodeSend.did, did));
   });
+  forgetBlobAccess(did);
 }
 
 /**

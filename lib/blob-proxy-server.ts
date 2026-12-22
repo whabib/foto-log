@@ -1,26 +1,59 @@
 import "server-only";
-import { eq } from "drizzle-orm";
-import { isClosed } from "@/lib/account-delete-server";
-import { isBanned } from "@/lib/bans-server";
-import { getDb } from "@/lib/db";
-import { member, memberSettings, photoIndex } from "@/lib/db/schema";
+import { getPool } from "@/lib/db";
+import { TtlCache } from "@/lib/ttl-cache";
+
+/**
+ * How long an answer is reused. Pages load many images per member (a
+ * directory has thumbnails and avatars), and each cold image asks; a ban or
+ * deletion on this instance drops the answer at once (forgetBlobAccess), and
+ * on other instances takes at most this long.
+ */
+const ACCESS_TTL_MS = 60_000;
+const answers = new TtlCache<string, boolean>(ACCESS_TTL_MS, 10_000);
+const inFlight = new Map<string, Promise<boolean>>();
+
+async function lookUp(did: string): Promise<boolean> {
+  const pool = await getPool();
+  const { rows } = await pool.query<{ ok: boolean }>(
+    `SELECT (
+       EXISTS (SELECT 1 FROM member WHERE did = $1)
+       OR EXISTS (SELECT 1 FROM photo_index WHERE did = $1)
+       OR EXISTS (SELECT 1 FROM member_settings WHERE did = $1)
+     )
+     AND NOT EXISTS (SELECT 1 FROM banned_member WHERE did = $1)
+     AND NOT EXISTS (SELECT 1 FROM closed_member WHERE did = $1) AS ok`,
+    [did],
+  );
+  return rows[0]?.ok === true;
+}
 
 /**
  * Whether the image proxy may serve blobs from `did`'s repo: they're a
  * foto-log member (signed in, have indexed photos or page settings) who
  * isn't banned and hasn't deleted their foto-log. Keeps the proxy from
- * serving any ATProto account's blobs.
+ * serving any ATProto account's blobs. One query per DID, shared by
+ * concurrent requests and reused for a minute.
  */
 export async function canServeBlobsOf(did: string): Promise<boolean> {
-  const db = await getDb();
-  const [known, banned, closed] = await Promise.all([
-    Promise.all([
-      db.select({ did: member.did }).from(member).where(eq(member.did, did)).limit(1),
-      db.select({ did: photoIndex.did }).from(photoIndex).where(eq(photoIndex.did, did)).limit(1),
-      db.select({ did: memberSettings.did }).from(memberSettings).where(eq(memberSettings.did, did)).limit(1),
-    ]).then((results) => results.some((rows) => rows.length > 0)),
-    isBanned(did),
-    isClosed(did),
-  ]);
-  return known && !banned && !closed;
+  const hit = answers.get(did);
+  if (hit) return hit.value;
+  const pending = inFlight.get(did);
+  if (pending) return pending;
+  const p = lookUp(did)
+    .then((ok) => {
+      // Not if it was forgotten while the query ran (a ban, say).
+      if (inFlight.get(did) === p) answers.set(did, ok);
+      return ok;
+    })
+    .finally(() => {
+      if (inFlight.get(did) === p) inFlight.delete(did);
+    });
+  inFlight.set(did, p);
+  return p;
+}
+
+/** Drops the cached answer for `did`, after a ban or a deleted foto-log. */
+export function forgetBlobAccess(did: string): void {
+  answers.delete(did);
+  inFlight.delete(did);
 }

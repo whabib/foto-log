@@ -1,6 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { cache } from "react";
+import { forgetBlobAccess } from "@/lib/blob-proxy-server";
 import { getDb } from "@/lib/db";
 import { BAN_REASON_MAX } from "@/lib/ban-limits";
 import { bannedMember } from "@/lib/db/schema";
@@ -28,6 +29,7 @@ export async function banMember(adminDid: string, did: string, reason: string): 
   if (did === adminDid || (await isAdmin(did))) throw new BanError("Admins can't be banned.");
   const db = await getDb();
   await db.insert(bannedMember).values({ did, bannedBy: adminDid, reason: why }).onConflictDoNothing();
+  forgetBlobAccess(did);
   await endAllSessions(did);
 }
 

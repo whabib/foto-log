@@ -26,6 +26,12 @@ describe("profileFromRecord", () => {
     expect(profileFromRecord("did:plc:abc", { avatar: { ref: { $link: "../x" }, mimeType: "image/png" } })).toEqual(none);
     expect(profileFromRecord("did:plc:abc", { avatar: { ...avatarBlob, mimeType: "text/html" }, description: " " })).toEqual(none);
   });
+
+  it("reads legacy { cid, mimeType } blobs too", () => {
+    expect(profileFromRecord("did:plc:abc", { avatar: { cid: CID, mimeType: "image/png" } }).avatar).toBe(
+      `/api/blob/did%3Aplc%3Aabc/${CID}/thumb`,
+    );
+  });
 });
 
 describe("blueskyProfile", () => {
@@ -46,14 +52,34 @@ describe("blueskyProfile", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ repo: "did:plc:one", collection: "app.bsky.actor.profile", rkey: "self" });
   });
 
-  it("caches an account with no profile, but not a failed read", async () => {
+  it("caches an account with no profile", async () => {
     const actor = { did: "did:plc:two", handle: null, pds: new URL("https://pds.example.com") };
     resolveActor.mockResolvedValue(actor);
-    fetchFromRepo.mockResolvedValueOnce({ res: json({ error: "InternalServerError" }, 500), actor });
-    expect(await blueskyProfile("did:plc:two")).toEqual({ avatar: null, description: null });
-    fetchFromRepo.mockResolvedValueOnce({ res: json({ error: "RecordNotFound" }, 400), actor });
+    fetchFromRepo.mockResolvedValue({ res: json({ error: "RecordNotFound" }, 400), actor });
     expect(await blueskyProfile("did:plc:two")).toEqual({ avatar: null, description: null });
     expect(await blueskyProfile("did:plc:two")).toEqual({ avatar: null, description: null });
-    expect(fetchFromRepo).toHaveBeenCalledTimes(2);
+    expect(fetchFromRepo).toHaveBeenCalledTimes(1);
+  });
+
+  it("remembers a failed read, so lists don't wait on it again", async () => {
+    const actor = { did: "did:plc:three", handle: null, pds: new URL("https://pds.example.com") };
+    resolveActor.mockResolvedValue(actor);
+    fetchFromRepo.mockResolvedValue({ res: json({ error: "InternalServerError" }, 500), actor });
+    expect(await blueskyProfile("did:plc:three")).toEqual({ avatar: null, description: null });
+    expect(await blueskyProfile("did:plc:three")).toEqual({ avatar: null, description: null });
+    expect(fetchFromRepo).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up on a PDS that doesn't answer in time", async () => {
+    vi.useFakeTimers();
+    try {
+      resolveActor.mockResolvedValue({ did: "did:plc:four", handle: null, pds: new URL("https://slow.example.com") });
+      fetchFromRepo.mockReturnValue(new Promise(() => {}));
+      const pending = blueskyProfile("did:plc:four");
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(await pending).toEqual({ avatar: null, description: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
