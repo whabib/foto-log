@@ -10,7 +10,9 @@ import {
   eventTimeUs,
   friendChange,
   identityChange,
+  instanceTimeLimit,
   jetstreamBases,
+  readFirstWorking,
   jetstreamUrl,
   photoChange,
   postDelete,
@@ -399,28 +401,34 @@ async function catchUp(): Promise<CatchUpResult> {
   const bases = jetstreamBases(process.env.JETSTREAM_URL);
   let stoppedBy: CatchUpResult["stoppedBy"] = "time";
   let host = "";
-  for (const base of bases) {
+  await readFirstWorking(bases, async (base, instancesAfter) => {
     const timeLeft = deadlineAt - Date.now();
-    if (timeLeft <= 0) break;
+    if (timeLeft <= 0) return null;
     host = new URL(base).host;
     const before = cursor;
     const from = Math.max(1, before - CURSOR_REWIND_US);
-    const outcome = await readFrom(base, from, timeLeft);
+    // Leaves the instances after this one time to be tried.
+    const limit = instanceTimeLimit(timeLeft, instancesAfter);
+    const outcome = await readFrom(base, from, limit);
     await queue;
     stoppedBy = outcome.stoppedBy;
-    if (failed) break;
+    if (failed) return false;
     // The stream always carries posts, so an instance that stops without
     // getting past the saved cursor is down or stalled. Replaying the rewind
     // window and then going silent counts: on 2026-12-07 jetstream2.us-east
-    // did that for hours, and every run stopped there.
-    const stalled = cursor <= before && (stoppedBy === "error" || stoppedBy === "quiet");
-    if (!stalled) break;
-    log.warn("Jetstream instance stalled before the saved cursor; trying the next one", {
-      host,
-      stoppedBy,
-      received: outcome.received,
-    });
-  }
+    // did that for hours, and every run stopped there. Running out of this
+    // instance's share of the time, short of the run's own deadline, counts too.
+    const cutShort = stoppedBy === "time" && limit < timeLeft;
+    const stalled = cursor <= before && (stoppedBy === "error" || stoppedBy === "quiet" || cutShort);
+    if (stalled) {
+      log.warn("Jetstream instance stalled before the saved cursor; trying the next one", {
+        host,
+        stoppedBy,
+        received: outcome.received,
+      });
+    }
+    return stalled;
+  });
 
   // Saved only up to the last event applied, so the next run picks up from there.
   await writeCursor(cursor);

@@ -4,10 +4,13 @@ import {
   eventTimeUs,
   friendChange,
   identityChange,
+  INSTANCE_RESERVE_MS,
+  instanceTimeLimit,
   jetstreamBases,
   jetstreamUrl,
   photoChange,
   postDelete,
+  readFirstWorking,
 } from "./jetstream";
 
 const did = "did:plc:abcdefghijklmnopqrstuvwx";
@@ -27,6 +30,90 @@ describe("jetstreamBases", () => {
     expect(jetstreamBases(" ")).toEqual(DEFAULT_JETSTREAM_URLS);
     expect(jetstreamBases("wss://a/subscribe")).toEqual(["wss://a/subscribe"]);
     expect(jetstreamBases("wss://a/subscribe, wss://b/subscribe")).toEqual(["wss://a/subscribe", "wss://b/subscribe"]);
+  });
+});
+
+describe("readFirstWorking", () => {
+  it("keeps Bluesky's instances first, with microcosm's after them", () => {
+    const hosts = DEFAULT_JETSTREAM_URLS.map((u) => new URL(u).host);
+    expect(hosts.slice(0, 4).every((h) => h.endsWith(".bsky.network"))).toBe(true);
+    expect(hosts.slice(4)).toEqual(["jetstream.fire.hose.cam", "jetstream2.fr.hose.cam"]);
+  });
+
+  it("stops at the first instance that doesn't stall", async () => {
+    const tried: string[] = [];
+    const last = await readFirstWorking(["a", "b", "c"], async (base) => {
+      tried.push(base);
+      return base === "a";
+    });
+    expect(tried).toEqual(["a", "b"]);
+    expect(last).toBe("b");
+  });
+
+  it("stops without reading when out of time", async () => {
+    const tried: string[] = [];
+    const last = await readFirstWorking(["a", "b"], async (base) => {
+      if (base === "b") return null;
+      tried.push(base);
+      return true;
+    });
+    expect(tried).toEqual(["a"]);
+    expect(last).toBe("a");
+  });
+
+  it("leaves every backup a turn when the instances before it stall silently", async () => {
+    // A virtual clock: catchUp's 45-second budget, and its 10-second idle timeout.
+    const budgetMs = 45_000;
+    const idleMs = 10_000;
+    let now = 0;
+    const tried: string[] = [];
+    const last = await readFirstWorking(DEFAULT_JETSTREAM_URLS, async (base, instancesAfter) => {
+      const timeLeft = budgetMs - now;
+      if (timeLeft <= 0) return null;
+      const limit = instanceTimeLimit(timeLeft, instancesAfter);
+      const host = new URL(base).host;
+      tried.push(host);
+      // Every instance but the last connects and then says nothing.
+      if (host !== "jetstream2.fr.hose.cam") {
+        now += Math.min(limit, idleMs);
+        return true;
+      }
+      now += 1_000;
+      return false;
+    });
+    expect(tried).toHaveLength(DEFAULT_JETSTREAM_URLS.length);
+    expect(last).toBe("wss://jetstream2.fr.hose.cam/subscribe");
+    expect(now).toBeLessThanOrEqual(budgetMs);
+  });
+
+  it("gives the first instance most of the time, and never less than one reserve", () => {
+    expect(instanceTimeLimit(45_000, 5)).toBe(20_000);
+    expect(instanceTimeLimit(45_000, 0)).toBe(45_000);
+    expect(instanceTimeLimit(8_000, 3)).toBe(INSTANCE_RESERVE_MS);
+    expect(instanceTimeLimit(3_000, 3)).toBe(3_000);
+  });
+
+  it("picks up new photos from the community backup when all of Bluesky's are down", async () => {
+    const event = {
+      did,
+      time_us: 1700000000000000,
+      kind: "commit",
+      commit: { operation: "create", collection: "com.foto-log.photo", rkey: "2026-12-24-01", cid: "bafy", record: { $type: "com.foto-log.photo" } },
+    };
+    const picked: string[] = [];
+    const tried: string[] = [];
+    const last = await readFirstWorking(DEFAULT_JETSTREAM_URLS, async (base) => {
+      const host = new URL(base).host;
+      tried.push(host);
+      // Bluesky's are unreachable: no events, so the read stalls.
+      if (host.endsWith(".bsky.network")) return true;
+      const change = photoChange(event);
+      if (change?.kind === "put") picked.push(change.rkey);
+      return false;
+    });
+    expect(tried).toHaveLength(5);
+    expect(last).toBe("wss://jetstream.fire.hose.cam/subscribe");
+    expect(picked).toEqual(["2026-12-24-01"]);
   });
 });
 
