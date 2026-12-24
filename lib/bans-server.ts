@@ -37,4 +37,5 @@ export async function banMember(adminDid: string, did: string, reason: string): 
 export async function unbanMember(did: string): Promise<void> {
   const db = await getDb();
   await db.delete(bannedMember).where(eq(bannedMember.did, did));
+  forgetBlobAccess(did);
 }

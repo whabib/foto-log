@@ -15,12 +15,14 @@ export const THUMB_SIZE = 640;
 const MAX_INPUT_PIXELS = 25_000_000;
 
 /**
- * Thumbnails made at once, and how many more may wait. Each cold thumbnail
- * is made once and then cached by the CDN, so this only bounds bursts (a
- * directory page full of new images); past the queue, requests are turned
- * away (ThumbnailBusy) and the page falls back to Bluesky's CDN.
+ * Thumbnail requests handled at once, from downloading the blob to making
+ * the thumbnail, and how many more may wait (holding nothing but the
+ * request). Each cold thumbnail is made once and then cached by the CDN, so
+ * this only bounds bursts (a directory page full of new images); past the
+ * queue, requests are turned away (ThumbnailBusy) before downloading, and
+ * the page falls back to Bluesky's CDN.
  */
-const MAX_ACTIVE = 1;
+const MAX_ACTIVE = 2;
 const MAX_WAITING = 24;
 
 // libvips' own cache would keep decoded images around; each blob is made once.
@@ -59,14 +61,14 @@ export async function withThumbnailSlot<T>(fn: () => Promise<T>): Promise<T> {
  * A JPEG thumbnail of an image blob: turned upright by its EXIF
  * orientation, scaled to fit THUMB_SIZE (never enlarged), with all metadata
  * dropped. Animated images give their first frame. Throws if the image
- * can't be decoded, or ThumbnailBusy if too many are being made.
+ * can't be decoded. Callers hold a slot (withThumbnailSlot).
  */
 export async function makeThumbnail(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  const out = await withThumbnailSlot(() => sharp(bytes, { animated: false, limitInputPixels: MAX_INPUT_PIXELS })
+  const out = await sharp(bytes, { animated: false, limitInputPixels: MAX_INPUT_PIXELS })
     .rotate()
     .resize(THUMB_SIZE, THUMB_SIZE, { fit: "inside", withoutEnlargement: true })
     .flatten({ background: "#ffffff" })
     .jpeg({ quality: 80, mozjpeg: true })
-    .toBuffer());
+    .toBuffer();
   return new Uint8Array(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer);
 }

@@ -41,7 +41,7 @@ describe("makeThumbnail", () => {
 });
 
 describe("withThumbnailSlot", () => {
-  it("runs one at a time, queues a few, and turns away the rest", async () => {
+  it("runs two at a time, queues a few, and turns away the rest", async () => {
     const { withThumbnailSlot, ThumbnailBusy } = await import("./blob-thumb");
     let running = 0;
     let most = 0;
@@ -54,13 +54,13 @@ describe("withThumbnailSlot", () => {
         running--;
         return "done";
       });
-    const jobs = Array.from({ length: 25 }, job); // 1 running + 24 waiting
+    const jobs = Array.from({ length: 26 }, job); // 2 running + 24 waiting
     await expect(job()).rejects.toBeInstanceOf(ThumbnailBusy);
     while (release.length || running) {
       await new Promise((r) => setTimeout(r, 0));
       release.shift()?.();
     }
-    expect(await Promise.all(jobs)).toEqual(Array(25).fill("done"));
-    expect(most).toBe(1);
+    expect(await Promise.all(jobs)).toEqual(Array(26).fill("done"));
+    expect(most).toBe(2);
   });
 });

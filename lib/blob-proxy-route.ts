@@ -5,7 +5,7 @@ import { resolveActor } from "@/lib/identity";
 import { log } from "@/lib/log";
 import { fetchFromRepo } from "@/lib/repo-fetch";
 import { fetchBlobFromPds } from "@/lib/safe-fetch";
-import { makeThumbnail, ThumbnailBusy } from "@/lib/blob-thumb";
+import { makeThumbnail, ThumbnailBusy, withThumbnailSlot } from "@/lib/blob-thumb";
 
 /** Long enough for the CDN to absorb retries of a failing image, short enough to recover quickly. */
 const ERROR_CACHE = "public, max-age=60";
@@ -40,7 +40,22 @@ export async function serveBlob(params: { did: string; cid: string }, opts: { th
 
   try {
     if (!(await canServeBlobsOf(did))) return refuse(404, "not_member");
+    if (!opts.thumb) return await fetchAndServe();
+    // A thumbnail holds a slot from the download on, so a burst can't buffer
+    // many blobs or reach PDSes past the limit; turned away, the page falls back.
+    try {
+      return await withThumbnailSlot(fetchAndServe);
+    } catch (err) {
+      if (!(err instanceof ThumbnailBusy)) throw err;
+      log.warn("Image proxy turned away a thumbnail: too many in progress", { did, cid: cidText });
+      return fail(503, "no-store", "Busy, try again shortly.");
+    }
+  } catch (err) {
+    log.error("Image proxy failed", { did, cid: cidText, thumb: opts.thumb, reason: "internal", err });
+    return fail(500, "no-store", "Something went wrong.");
+  }
 
+  async function fetchAndServe(): Promise<Response> {
     const actor = await resolveActor(did);
     if (!actor) return refuse(502, "unresolved");
 
@@ -83,10 +98,6 @@ export async function serveBlob(params: { did: string; cid: string }, opts: { th
         body = await makeThumbnail(bytes);
         bodyType = "image/jpeg";
       } catch (err) {
-        if (err instanceof ThumbnailBusy) {
-          log.warn("Image proxy turned away a thumbnail: too many in progress", { did, cid: cidText });
-          return fail(503, "no-store", "Busy, try again shortly.");
-        }
         return refuse(415, "undecodable", { type, err });
       }
     }
@@ -102,8 +113,5 @@ export async function serveBlob(params: { did: string; cid: string }, opts: { th
         "Content-Disposition": "inline",
       },
     });
-  } catch (err) {
-    log.error("Image proxy failed", { did, cid: cidText, thumb: opts.thumb, reason: "internal", err });
-    return fail(500, "no-store", "Something went wrong.");
   }
 }

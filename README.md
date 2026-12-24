@@ -69,7 +69,7 @@ None of these are needed for local dev.
 
 | Variable | What it does |
 | --- | --- |
-| `APPVIEW_URL` | AppView for guestbooks, reply permissions and follow relationships, instead of Bluesky's public one (`https://public.api.bsky.app`) |
+| `APPVIEW_URL` | AppView for guestbooks, reply permissions and follow relationships, instead of Bluesky's public one (`https://public.api.bsky.app`). https only in production |
 | `IMAGE_SOURCE` | `foto-log` to load images from foto-log's own copy first (Bluesky's CDN as fallback); unset, Bluesky's CDN first |
 | `DATABASE_URL` | Postgres to use instead of the Docker one (`postgres://fotolog:fotolog@127.0.0.1:54329/fotolog`) |
 | `PORT` | Port for the dev server and loopback OAuth redirect (default `3000`) |

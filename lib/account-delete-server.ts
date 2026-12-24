@@ -145,7 +145,7 @@ export async function reopenAccount(did: string): Promise<void> {
           notExists(tx.select({ did: other.did }).from(other).where(eq(other.fotologName, row.fotologName))),
         ),
       );
-  });
+  });  forgetBlobAccess(did);
 }
 
 /**
