@@ -73,7 +73,7 @@ None of these are needed for local dev.
 | `IMAGE_SOURCE` | `foto-log` to load images from foto-log's own copy first (Bluesky's CDN as fallback); unset, Bluesky's CDN first |
 | `DATABASE_URL` | Postgres to use instead of the Docker one (`postgres://fotolog:fotolog@127.0.0.1:54329/fotolog`) |
 | `PORT` | Port for the dev server and loopback OAuth redirect (default `3000`) |
-| `JETSTREAM_URL` | Jetstream instance(s) for the index tick, comma-separated, instead of Bluesky's four |
+| `JETSTREAM_URL` | Jetstream instance(s) for the index tick, comma-separated, instead of the defaults (Bluesky's four, then two community backups from microcosm) |
 | `LOG_FORMAT` | `json` or `pretty`, to force a log format (dev defaults to pretty, production to JSON) |
 | `PDS_INVITE_KEY`, `PDS_INVITE_URL` | Key and URL for the PDS invite service, which `/signup` needs (production only) |
 | `PUBLIC_URL` | Production's base URL. Setting it switches off dev mode, so every secret must then be set |

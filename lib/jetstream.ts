@@ -4,23 +4,51 @@ import { PHOTO_COLLECTION } from "@/lib/photo-record";
 const POST_COLLECTION = "app.bsky.feed.post";
 
 /**
- * Bluesky's public Jetstream instances, filtered to foto-log photos,
- * Friends/Favorites records and Bluesky posts (for members' post deletes).
- * The first is tried first; the rest are fallbacks when it can't be
- * reached. Override with JETSTREAM_URL (one URL, or several separated by
- * commas).
+ * Public Jetstream instances, filtered to foto-log photos, Friends/Favorites
+ * records and Bluesky posts (for members' post deletes). The first is tried
+ * first; the rest are fallbacks when it can't be reached. Override with
+ * JETSTREAM_URL (one URL, or several separated by commas).
+ *
+ * Bluesky's four come first. The last two are microcosm's community
+ * instances (https://www.microcosm.blue/), which read from microcosm's own
+ * relays rather than Bluesky's, so new photos keep arriving if all of
+ * Bluesky's are down (#151). Not jetstream1.us-east.fire.hose.cam: that one
+ * reads Bluesky's relay, so it fails along with it.
  */
 export const DEFAULT_JETSTREAM_URLS = [
   "wss://jetstream2.us-east.bsky.network/subscribe",
   "wss://jetstream1.us-east.bsky.network/subscribe",
   "wss://jetstream1.us-west.bsky.network/subscribe",
   "wss://jetstream2.us-west.bsky.network/subscribe",
+  // microcosm, Montreal
+  "wss://jetstream.fire.hose.cam/subscribe",
+  // microcosm, Europe
+  "wss://jetstream2.fr.hose.cam/subscribe",
 ];
 
 /** The Jetstream URLs to try, in order: JETSTREAM_URL's if set, otherwise the defaults. */
 export function jetstreamBases(override: string | undefined): string[] {
   const urls = (override ?? "").split(",").map((u) => u.trim()).filter(Boolean);
   return urls.length > 0 ? urls : DEFAULT_JETSTREAM_URLS;
+}
+
+/**
+ * Reads the instances in order until one doesn't stall. `read` reads one
+ * and says whether it stalled (true: try the next), or returns null to stop
+ * without reading (out of time). Returns the last instance read, or null.
+ */
+export async function readFirstWorking(
+  bases: string[],
+  read: (base: string) => Promise<boolean | null>,
+): Promise<string | null> {
+  let last: string | null = null;
+  for (const base of bases) {
+    const stalled = await read(base);
+    if (stalled === null) break;
+    last = base;
+    if (!stalled) break;
+  }
+  return last;
 }
 
 export function jetstreamUrl(base: string, cursorUs: number | null): string {
