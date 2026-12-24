@@ -2667,3 +2667,20 @@ body:has(.member-theme) .account-menu li button:hover {
   width: 18px;
   height: 18px;
 }
+
+/* Error page: Try again and Go to Fotolog side by side. */
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.error-actions .welcome-continue {
+  margin-top: 0;
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
