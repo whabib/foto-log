@@ -53,28 +53,31 @@ export function wouldExceed(earlier: Date[], windows: RateWindow[], now: Date): 
 
 /**
  * Counts an action by `who` in `bucket`, or returns false without counting
- * it if it would go over a limit. Two requests at the same moment can both
- * get through, so a limit can be passed by a request or two; that's fine
- * for stopping floods.
+ * it if it would go over a limit. The check and the insert run under a
+ * transaction-scoped advisory lock on the bucket and key, so a burst of
+ * requests at once is admitted one at a time and can't pass a limit.
  */
 export async function takeRateLimit(bucket: RateBucket, who: string, now = new Date()): Promise<boolean> {
   const windows: RateWindow[] = RATE_LIMITS[bucket];
   const longest = Math.max(...windows.map((w) => w.seconds));
   const key = rateLimitKey(bucket, who);
   const db = await getDb();
-  const rows = await db
-    .select({ at: rateLimitHit.at })
-    .from(rateLimitHit)
-    .where(
-      and(
-        eq(rateLimitHit.bucket, bucket),
-        eq(rateLimitHit.key, key),
-        gte(rateLimitHit.at, new Date(now.getTime() - longest * 1000)),
-      ),
-    );
-  if (wouldExceed(rows.map((r) => r.at), windows, now)) return false;
-  await db.insert(rateLimitHit).values({ bucket, key, at: now });
-  return true;
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`rate-limit:${bucket}:${key}`}, 0))`);
+    const rows = await tx
+      .select({ at: rateLimitHit.at })
+      .from(rateLimitHit)
+      .where(
+        and(
+          eq(rateLimitHit.bucket, bucket),
+          eq(rateLimitHit.key, key),
+          gte(rateLimitHit.at, new Date(now.getTime() - longest * 1000)),
+        ),
+      );
+    if (wouldExceed(rows.map((r) => r.at), windows, now)) return false;
+    await tx.insert(rateLimitHit).values({ bucket, key, at: now });
+    return true;
+  });
 }
 
 /** Deletes rows older than any window. Run by the index tick. */

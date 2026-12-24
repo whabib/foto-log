@@ -396,11 +396,11 @@ In a new shell, set `CHANNEL` again first with the `gcloud beta monitoring chann
 
 ## Rate limits
 
-`lib/rate-limit-server.ts` limits three actions, counted in the `rate_limit_hit` table (one row per action, keyed by a keyed hash of the IP address or DID, so no addresses are stored). The index tick deletes rows older than a day. Every Cloud Run instance shares the table, so the limits hold across instances. Two requests at the same instant can both get through, so a limit can be passed by a request or two.
+`lib/rate-limit-server.ts` limits three actions, counted in the `rate_limit_hit` table (one row per action, keyed by a keyed hash of the IP address or DID, so no addresses are stored). The index tick deletes rows older than a day. Every Cloud Run instance shares the table, and each check and insert runs under an advisory lock on that bucket and key, so the limits hold across instances and against bursts. The sign-in limit uses the client address the load balancer appends to `X-Forwarded-For` (the entry before the load balancer's own address), not the leftmost entry, which the client can set (`lib/client-ip-server.ts`).
 
 | Action | Per | Limits | When over |
 |---|---|---|---|
-| Starting a sign-in (`/login`) | IP address | 20 in 10 minutes, 100 a day | Back to `/login` with "Too many sign-in attempts" |
+| Starting a sign-in (`/login`, or continuing after confirming a new account's email) | IP address | 20 in 10 minutes, 100 a day | Back to `/login` with "Too many sign-in attempts" |
 | Posting a photo (`POST /api/photos`), failed tries included | Member | 20 an hour, 60 a day | 429 with a message the post page shows |
 | Signing a guestbook or replying to an entry | Member | 10 in 10 minutes, 100 a day | The guestbook form shows the error |
 

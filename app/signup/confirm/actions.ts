@@ -1,8 +1,10 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { clientIp } from "@/lib/client-ip-server";
 import { log } from "@/lib/log";
 import { startSignIn } from "@/lib/oauth/client";
+import { takeRateLimit } from "@/lib/rate-limit-server";
 import {
   changeSignupEmail,
   confirmSignupEmail,
@@ -21,6 +23,9 @@ const NO_SIGNUP: ConfirmFormState = {
 
 /** Signs the newly confirmed account in through OAuth, with its handle filled in, so it lands on /welcome. */
 async function continueAs(did: string): Promise<never> {
+  // Starting OAuth counts against the same limit as /login. Checked before the pending sign-up is forgotten,
+  // so someone over the limit can come back and continue.
+  if (!(await takeRateLimit("signIn", await clientIp()))) redirect("/login?error=rate_limited");
   const signup = await pendingSignup(did);
   await forgetPendingSignup();
   if (!signup) redirect("/login");

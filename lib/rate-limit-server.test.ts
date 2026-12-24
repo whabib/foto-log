@@ -1,33 +1,51 @@
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// A fake database holding rate_limit_hit rows; select returns rows for the queried key.
-let rows: { bucket: string; key: string; at: Date }[] = [];
-let lastWhere: { bucket?: string; key?: string } = {};
-const fakeDb = {
-  select: () => ({
-    from: () => ({
-      where: async () => rows.filter((r) => r.bucket === lastWhere.bucket && r.key === lastWhere.key),
-    }),
-  }),
+/**
+ * A fake database holding rate_limit_hit rows. A select renders the real
+ * WHERE clause takeRateLimit builds and filters rows by its parameters
+ * (bucket, key, earliest time), so a wrong or missing filter fails the tests.
+ * Transactions run one at a time, like the advisory lock.
+ */
+type Row = { bucket: string; key: string; at: Date };
+let rows: Row[] = [];
+let lockCalls = 0;
+const dialect = new PgDialect();
+const filterBy = (where: SQL) => {
+  const { sql, params } = dialect.sqlToQuery(where);
+  expect(sql).toMatch(/"bucket" = \$1 and "rate_limit_hit"\."key" = \$2 and "rate_limit_hit"\."at" >= \$3/);
+  const [bucket, key, since] = params as [string, string, string | Date];
+  const from = new Date(since).getTime();
+  return rows.filter((r) => r.bucket === bucket && r.key === key && r.at.getTime() >= from);
+};
+const tx = {
+  execute: async () => {
+    lockCalls++;
+  },
+  select: () => ({ from: () => ({ where: async (where: SQL) => filterBy(where) }) }),
   insert: () => ({
-    values: async (v: { bucket: string; key: string; at: Date }) => {
+    values: async (v: Row) => {
       rows.push(v);
     },
   }),
 };
+let queue: Promise<unknown> = Promise.resolve();
+const fakeDb = {
+  transaction: <T>(fn: (t: typeof tx) => Promise<T>): Promise<T> => {
+    const run = queue.then(() => fn(tx));
+    queue = run.catch(() => {});
+    return run;
+  },
+};
 vi.mock("@/lib/db", () => ({ getDb: async () => fakeDb }));
 vi.mock("@/lib/config", () => ({ secret: () => "test-secret" }));
 
-const mod = await import("./rate-limit-server");
-const { RATE_LIMITS, RATE_LIMIT_RETENTION_MS, rateLimitKey, takeRateLimit, wouldExceed } = mod;
-
-/** Points the fake select at `who`'s rows in `bucket`. */
-const asWho = (bucket: keyof typeof RATE_LIMITS, who: string) => {
-  lastWhere = { bucket, key: rateLimitKey(bucket, who) };
-};
+const { RATE_LIMITS, RATE_LIMIT_RETENTION_MS, takeRateLimit, wouldExceed } = await import("./rate-limit-server");
 
 beforeEach(() => {
   rows = [];
+  lockCalls = 0;
 });
 
 describe("wouldExceed", () => {
@@ -53,32 +71,36 @@ describe("wouldExceed", () => {
 });
 
 describe("takeRateLimit", () => {
+  const now = new Date("2026-12-24T12:00:00Z");
+
   it("counts actions and refuses past the short window, without counting the refusal", async () => {
-    asWho("guestbook", "did:plc:alice");
-    const now = new Date("2026-12-24T12:00:00Z");
     const max = RATE_LIMITS.guestbook[0].max;
     for (let i = 0; i < max; i++) expect(await takeRateLimit("guestbook", "did:plc:alice", now)).toBe(true);
     expect(await takeRateLimit("guestbook", "did:plc:alice", now)).toBe(false);
     expect(rows).toHaveLength(max);
-    // After the short window, allowed again.
     const later = new Date(now.getTime() + RATE_LIMITS.guestbook[0].seconds * 1000 + 1000);
     expect(await takeRateLimit("guestbook", "did:plc:alice", later)).toBe(true);
   });
 
   it("keeps people and buckets apart", async () => {
-    const now = new Date("2026-12-24T12:00:00Z");
-    asWho("signIn", "1.2.3.4");
     for (let i = 0; i < RATE_LIMITS.signIn[0].max; i++) await takeRateLimit("signIn", "1.2.3.4", now);
     expect(await takeRateLimit("signIn", "1.2.3.4", now)).toBe(false);
-    asWho("signIn", "5.6.7.8");
     expect(await takeRateLimit("signIn", "5.6.7.8", now)).toBe(true);
-    asWho("upload", "1.2.3.4");
     expect(await takeRateLimit("upload", "1.2.3.4", now)).toBe(true);
   });
 
+  it("admits a parallel burst only up to the limit, under the lock", async () => {
+    const max = RATE_LIMITS.guestbook[0].max;
+    const results = await Promise.all(
+      Array.from({ length: max + 5 }, () => takeRateLimit("guestbook", "did:plc:bob", now)),
+    );
+    expect(results.filter(Boolean)).toHaveLength(max);
+    expect(rows).toHaveLength(max);
+    expect(lockCalls).toBe(max + 5);
+  });
+
   it("stores a hash, not the address", async () => {
-    asWho("signIn", "1.2.3.4");
-    await takeRateLimit("signIn", "1.2.3.4");
+    await takeRateLimit("signIn", "1.2.3.4", now);
     expect(rows[0].key).not.toContain("1.2.3.4");
   });
 });
