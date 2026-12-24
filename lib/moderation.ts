@@ -30,8 +30,8 @@ export type ModerationAction = "none" | "blur" | "hide";
 /** What an admin decided: show despite the labels, or hide without one. */
 export type OverrideAction = "show" | "hide";
 
-/** An active label on a subject. */
-export type ActiveLabel = { uri: string; val: string };
+/** An active label on a subject; with `cid`, only on that version of the record. */
+export type ActiveLabel = { uri: string; val: string; cid?: string | null };
 
 export type Moderation = {
   action: ModerationAction;
@@ -53,14 +53,22 @@ const ORDER: Record<ModerationAction, number> = { none: 0, blur: 1, hide: 2 };
 /**
  * The action for content given the active labels on it (and on its
  * account), and any admin overrides keyed by label subject. An override to
- * show drops that subject's labels; an override to hide hides.
+ * show drops that subject's labels; an override to hide hides. A label for
+ * one version of a record (its `cid`) doesn't apply when `currentCids` says
+ * the record is now another version.
  */
-export function moderationFor(labels: ActiveLabel[], overrides: ReadonlyMap<string, OverrideAction>): Moderation {
+export function moderationFor(
+  labels: ActiveLabel[],
+  overrides: ReadonlyMap<string, OverrideAction>,
+  currentCids: ReadonlyMap<string, string | null | undefined> = new Map(),
+): Moderation {
   let action: ModerationAction = "none";
   const values: string[] = [];
   for (const [, o] of overrides) if (o === "hide") action = "hide";
   for (const label of labels) {
     if (overrides.get(label.uri) === "show") continue;
+    const current = currentCids.get(label.uri);
+    if (label.cid && current && label.cid !== current) continue;
     const a = actionForValue(label.val);
     if (a === "none") continue;
     if (!values.includes(label.val)) values.push(label.val);
@@ -95,6 +103,8 @@ export type RawLabel = {
 export type Label = {
   src: string;
   uri: string;
+  /** The record version the label is about, if the labeler named one. */
+  cid: string | null;
   val: string;
   neg: boolean;
   cts: Date;
@@ -130,6 +140,7 @@ export function parseLabel(raw: RawLabel, src = BSKY_MODERATION_DID): Label | nu
   return {
     src,
     uri: raw.uri,
+    cid: typeof raw.cid === "string" && /^[a-z0-9]{8,128}$/.test(raw.cid) ? raw.cid : null,
     val: raw.val,
     neg: raw.neg === true,
     cts,

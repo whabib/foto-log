@@ -1,4 +1,5 @@
 import "server-only";
+import { HIDE_VALUES } from "@/lib/moderation";
 import { getPool } from "@/lib/db";
 import { TtlCache } from "@/lib/ttl-cache";
 
@@ -53,17 +54,35 @@ export async function canServeBlobsOf(did: string): Promise<boolean> {
 }
 
 /**
- * Whether `cid` is the image of a photo of `did`'s that a moderation label
- * or an admin removed. Not cached: it's one indexed lookup, and only asked
- * when the CDN misses.
+ * Whether the image shouldn't be served because of moderation: the account
+ * is hidden (checked fresh, since canServeBlobsOf's answer is cached for a
+ * minute on each instance), the photo is removed now, or it was removed
+ * when indexed and still is (moderation_removed_image, which outlives the
+ * photo's index row). Not cached: only asked when the CDN misses, which
+ * keeps a removal from refilling the CDN after it was invalidated.
  */
 export async function isRemovedImage(did: string, cid: string): Promise<boolean> {
   const pool = await getPool();
   const { rows } = await pool.query<{ removed: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM photo_index p JOIN flagged_photo f ON f.did = p.did AND f.rkey = p.rkey
-       WHERE p.did = $1 AND p.image_cid = $2 AND f.hide
-     ) AS removed`,
+    `SELECT
+       EXISTS (SELECT 1 FROM hidden_member WHERE did = $1)
+       OR EXISTS (
+         SELECT 1 FROM photo_index p JOIN flagged_photo f ON f.did = p.did AND f.rkey = p.rkey
+         WHERE p.did = $1 AND p.image_cid = $2 AND f.hide
+       )
+       OR EXISTS (
+         SELECT 1 FROM moderation_removed_image r
+         WHERE r.did = $1 AND r.cid = $2
+           AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = r.subject AND o.action = 'show')
+           AND (
+             EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = r.subject AND o.action = 'hide')
+             OR EXISTS (
+               SELECT 1 FROM moderation_label l
+               WHERE l.uri = r.subject AND NOT l.neg AND (l.exp IS NULL OR l.exp > now())
+                 AND l.val IN (${HIDE_VALUES.map((v) => `'${v}'`).join(", ")})
+             )
+           )
+       ) AS removed`,
     [did, cid],
   );
   return rows[0]?.removed === true;

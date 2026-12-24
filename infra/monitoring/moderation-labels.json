@@ -5,7 +5,7 @@
     {
       "displayName": "Reading Bluesky's moderation labels failed or fell behind",
       "conditionMatchedLog": {
-        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"foto-log-web\" AND severity>=ERROR AND (jsonPayload.message=\"Moderation labels: catch-up failed\" OR jsonPayload.message=\"Moderation labels: the stream is behind\")"
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"foto-log-web\" AND severity>=ERROR AND (jsonPayload.message=\"Moderation labels: catch-up failed\" OR jsonPayload.message=\"Moderation labels: the stream is behind\" OR jsonPayload.message=\"Moderation labels: a member's lookup failed\")"
       }
     }
   ],

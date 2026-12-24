@@ -12,7 +12,7 @@ import { getMemberImages } from "@/lib/member-profile-server";
 import { pickShownProfile } from "@/lib/member-profile";
 import { fallbackProfile, shownAvatars } from "@/lib/shown-profile-server";
 import { getMemberSettings } from "@/lib/member-settings-server";
-import { accountModeration, entriesModeration, photosModeration } from "@/lib/moderation-server";
+import { accountModeration, photosModeration } from "@/lib/moderation-server";
 import { NO_MODERATION } from "@/lib/moderation";
 import { getGroup, isGroupPostBy, memberCount, membership, type Group, type MembershipStatus } from "@/lib/groups-server";
 import { resolveActor } from "@/lib/identity";
@@ -86,12 +86,18 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   const onList = user && user.did !== owner.did ? isOnList(user.did, owner.did) : null;
   // Only members can be added; anyone else gets an invite instead.
   const ownerIsMember = onList ? isMember(owner.did) : null;
-  const guestbook = photo ? await withEntryModeration(await withAuthorNames(await getGuestbook(owner.did, photo.record.post.uri))) : null;
+  const guestbook = photo ? await withAuthorNames(await getGuestbook(owner.did, photo.record.post.uri)) : null;
   // Labels on the center photo and the rail's photos (their posts, records and the account).
   const shownPhotos = [...(photo ? [photo] : []), ...rail];
   // If labels can't be read, the page fails rather than showing a photo that may be removed.
   const moderation = await photosModeration(
-    shownPhotos.map((p) => ({ did: owner.did, postUri: p.record.post.uri, recordUri: p.uri })),
+    shownPhotos.map((p) => ({
+      did: owner.did,
+      postUri: p.record.post.uri,
+      postCid: p.record.post.cid,
+      recordUri: p.uri,
+      recordCid: p.cid,
+    })),
   );
   const photoModeration = photo ? (moderation.get(photo.uri) ?? NO_MODERATION) : NO_MODERATION;
   const railModeration = Object.fromEntries(rail.map((p) => [p.rkey, moderation.get(p.uri)?.action ?? "none"]));
@@ -197,22 +203,3 @@ async function withAuthorNames(guestbook: Guestbook): Promise<Guestbook> {
   return { ...guestbook, entries: named(guestbook.entries) };
 }
 
-/**
- * Applies moderation to guestbook entries: the labels the AppView sent with
- * each one, plus foto-log's saved labels on the entry and its author, with
- * admin overrides on top. A removed entry is dropped with its replies, and
- * a covered one is marked. Throws if moderation can't be checked, so the
- * page doesn't show entries it couldn't check.
- */
-async function withEntryModeration(guestbook: Guestbook): Promise<Guestbook> {
-  if (guestbook.entries.length === 0) return guestbook;
-  const all = Array.from(allEntries(guestbook.entries), (e) => ({ uri: e.uri, did: e.author.did, appViewLabels: e.labels }));
-  const moderation = await entriesModeration(all);
-  const apply = (entries: GuestbookEntry[]): GuestbookEntry[] =>
-    entries.flatMap((e) => {
-      const action = moderation.get(e.uri)?.action ?? "none";
-      if (action === "hide") return [];
-      return [{ ...e, covered: action === "blur", replies: apply(e.replies) }];
-    });
-  return { ...guestbook, entries: apply(guestbook.entries) };
-}

@@ -20,7 +20,7 @@ import {
 import { assertValidPhotoRecord, type PhotoRecord } from "@/lib/photo-record";
 import { deletePhotoAfterPost, scanPhotos } from "@/lib/photos/server";
 import { pruneViewTokens } from "@/lib/views-server";
-import { catchUpLabels, type LabelCatchUp, MAX_LABEL_LAG_MS } from "@/lib/moderation-server";
+import { catchUpLabels, checkNewMemberLabels, type LabelCatchUp, MAX_LABEL_LAG_MS, recordRemovedImages } from "@/lib/moderation-server";
 import { photoCreatedOnJetstream } from "@/lib/notify/producers-server";
 import { log } from "@/lib/log";
 
@@ -39,16 +39,18 @@ export async function indexPhoto(did: string, rkey: string, cid: string, record:
   const caption = record.caption ?? null;
   const createdAt = new Date(record.createdAt);
   const postRkey = postRkeyIn(did, record);
+  const postCid = postRkey ? record.post.cid : null;
   // indexed_at is the database's clock, which backfill reconciliation compares against.
   await db.execute(sql`
-    INSERT INTO ${photoIndex} (did, rkey, cid, image_cid, alt, caption, upload_date, created_at, indexed_at, post_rkey)
-    SELECT ${did}, ${rkey}, ${cid}, ${imageCid}, ${alt}, ${caption}, ${record.uploadDate}, ${createdAt}, now(), ${postRkey}
+    INSERT INTO ${photoIndex} (did, rkey, cid, image_cid, alt, caption, upload_date, created_at, indexed_at, post_rkey, post_cid)
+    SELECT ${did}, ${rkey}, ${cid}, ${imageCid}, ${alt}, ${caption}, ${record.uploadDate}, ${createdAt}, now(), ${postRkey}, ${postCid}
     WHERE EXISTS (SELECT 1 FROM ${member} WHERE ${member.did} = ${did} FOR SHARE)
       AND NOT EXISTS (SELECT 1 FROM ${deletedPost} WHERE ${deletedPost.did} = ${did} AND ${deletedPost.rkey} = ${postRkey})
     ON CONFLICT (did, rkey) DO UPDATE SET
       cid = excluded.cid, image_cid = excluded.image_cid, alt = excluded.alt, caption = excluded.caption,
       upload_date = excluded.upload_date, created_at = excluded.created_at, indexed_at = excluded.indexed_at,
-      post_rkey = excluded.post_rkey`);
+      post_rkey = excluded.post_rkey, post_cid = excluded.post_cid`);
+  await recordRemovedImages(did, rkey);
 }
 
 /** The rkey of the photo's Bluesky post, when it's in the photo's own repo. */
@@ -192,7 +194,9 @@ export async function backfillOnSignIn(did: string): Promise<void> {
     if (!row || row.at) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      backfillMember(did).catch((err) => log.warn("Sign-in backfill failed; the indexer will retry", { did, err })),
+      backfillMember(did)
+        .then(() => checkNewMemberLabels(did))
+        .catch((err) => log.warn("Sign-in backfill failed; the indexer will retry", { did, err })),
       new Promise((resolve) => {
         timer = setTimeout(resolve, SIGN_IN_BACKFILL_MS);
       }),

@@ -1,5 +1,5 @@
 {
-  "id": "8128aa7e-eec1-4953-98c4-0d2d21544235",
+  "id": "6f1b77a0-2195-47a8-868e-39b69f73fa7a",
   "prevId": "3d98e45d-3bb7-4394-b4f4-789e33fa630a",
   "version": "7",
   "dialect": "postgresql",
@@ -507,6 +507,19 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "labels_lookup_after": {
+          "name": "labels_lookup_after",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "labels_looked_up": {
+          "name": "labels_looked_up",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},
@@ -629,6 +642,12 @@
           "notNull": true,
           "default": false
         },
+        "cid": {
+          "name": "cid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "subject_did": {
           "name": "subject_did",
           "type": "text",
@@ -745,6 +764,69 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.moderation_removed_image": {
+      "name": "moderation_removed_image",
+      "schema": "",
+      "columns": {
+        "did": {
+          "name": "did",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cid": {
+          "name": "cid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "moderation_removed_image_subject_idx": {
+          "name": "moderation_removed_image_subject_idx",
+          "columns": [
+            {
+              "expression": "subject",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "moderation_removed_image_did_cid_subject_pk": {
+          "name": "moderation_removed_image_did_cid_subject_pk",
+          "columns": [
+            "did",
+            "cid",
+            "subject"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -1328,6 +1410,12 @@
         },
         "post_rkey": {
           "name": "post_rkey",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "post_cid": {
+          "name": "post_cid",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1919,7 +2007,7 @@
           "notNull": true
         }
       },
-      "definition": "\n  SELECT p.did, p.rkey, bool_or(f.hide) AS hide\n  FROM photo_index p\n  JOIN (\n    SELECT l.subject_did, l.collection, l.rkey, l.val IN ('!hide', '!takedown', '!suspend') AS hide\n    FROM moderation_label l\n    WHERE NOT l.neg AND (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')\n      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n    UNION ALL\n    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true\n    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'\n  ) f ON f.subject_did = p.did AND (\n    f.collection IS NULL\n    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey)\n    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey)\n  )\n  GROUP BY p.did, p.rkey",
+      "definition": "\n  SELECT p.did, p.rkey, bool_or(f.hide) AS hide\n  FROM photo_index p\n  JOIN (\n    SELECT l.subject_did, l.collection, l.rkey, l.cid, l.val IN ('!hide', '!takedown', '!suspend') AS hide\n    FROM moderation_label l\n    WHERE NOT l.neg AND (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')\n      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n    UNION ALL\n    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), NULL, true\n    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'\n    UNION ALL\n    SELECT m.did, NULL, NULL, NULL, false FROM member m WHERE NOT m.labels_looked_up\n  ) f ON f.subject_did = p.did AND (\n    f.collection IS NULL\n    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey\n        AND (f.cid IS NULL OR p.post_cid IS NULL OR f.cid = p.post_cid))\n    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey AND (f.cid IS NULL OR f.cid = p.cid))\n  )\n  GROUP BY p.did, p.rkey",
       "name": "flagged_photo",
       "schema": "public",
       "isExisting": false,

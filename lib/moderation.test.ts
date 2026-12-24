@@ -104,3 +104,18 @@ describe("parseLabelFrame", () => {
     });
   });
 });
+
+describe("label versions", () => {
+  it("applies a label with a cid only to that version", () => {
+    const labels = [{ uri: POST, val: "porn", cid: "bafyold111" }];
+    expect(moderationFor(labels, new Map(), new Map([[POST, "bafyold111"]])).action).toBe("blur");
+    expect(moderationFor(labels, new Map(), new Map([[POST, "bafynew222"]])).action).toBe("none");
+    // Version unknown: applies.
+    expect(moderationFor(labels, new Map()).action).toBe("blur");
+  });
+
+  it("keeps the cid from the label", () => {
+    const raw = { src: BSKY_MODERATION_DID, uri: POST, cid: "bafyreiadxrryve7t3el7ajnop5x7ut4kapeltsi5mj5nd6nm4omaxyokaa", val: "porn", cts: "2026-12-24T05:43:30.893Z" };
+    expect(parseLabel(raw)?.cid).toBe(raw.cid);
+  });
+});

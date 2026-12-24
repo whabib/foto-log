@@ -38,7 +38,8 @@ export function invalidateAccountImages(did: string): Promise<void> {
   return invalidate(`/api/blob/${encodeURIComponent(did)}/*`);
 }
 
-/** One proxied image and its thumbnail (a removed photo). */
-export function invalidateImage(did: string, cid: string): Promise<void> {
-  return invalidate(`/api/blob/${encodeURIComponent(did)}/${encodeURIComponent(cid)}*`);
+/** One proxied image and its thumbnail (a removed photo). Cloud CDN only takes a wildcard after a slash, so both exact paths. */
+export async function invalidateImage(did: string, cid: string): Promise<void> {
+  const path = `/api/blob/${encodeURIComponent(did)}/${encodeURIComponent(cid)}`;
+  await Promise.all([invalidate(path), invalidate(`${path}/thumb`)]);
 }
