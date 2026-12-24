@@ -2,14 +2,17 @@
 
 import { redirect } from "next/navigation";
 import { getCurrentUser, hasRoomForAccount, signOutOfBrowser } from "@/lib/auth";
+import { clientIp } from "@/lib/client-ip-server";
 import { startSignIn } from "@/lib/oauth/client";
 import { log } from "@/lib/log";
+import { takeRateLimit } from "@/lib/rate-limit-server";
 import { signInTarget } from "@/lib/sign-in-server";
 
 /** Bluesky's sign-in server, used when no handle is given. */
 const BLUESKY_ENTRYWAY = "https://bsky.social";
 
 export async function signIn(formData: FormData) {
+  if (!(await takeRateLimit("signIn", await clientIp()))) redirect("/login?error=rate_limited");
   // A handle, a DID, or a member's Fotolog name (signed in as that member's DID).
   let raw: string | null;
   try {

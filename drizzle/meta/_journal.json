@@ -162,6 +162,13 @@
       "when": 1797028771203,
       "tag": "0022_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798084605960,
+      "tag": "0023_rate_limit",
+      "breakpoints": true
     }
   ]
 }

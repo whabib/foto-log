@@ -4,6 +4,7 @@ import { indexTick } from "@/lib/photo-index-server";
 import { log } from "@/lib/log";
 import { pruneCodeSends } from "@/lib/notify/channels-server";
 import { pruneSentNotifications } from "@/lib/notify/consume-server";
+import { pruneRateLimitHits } from "@/lib/rate-limit-server";
 import { expireUnconfirmedSignups } from "@/lib/signup-confirm-server";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +45,12 @@ export async function POST(request: Request) {
     if (sent || codeSends) log.info("Pruned old notification records", { sent, codeSends });
   } catch (err) {
     log.error("Couldn't prune sent notifications", { err });
+  }
+  try {
+    const hits = await pruneRateLimitHits();
+    if (hits) log.info("Pruned old rate-limit records", { hits });
+  } catch (err) {
+    log.error("Couldn't prune rate-limit records", { err });
   }
   try {
     const result = await indexTick();

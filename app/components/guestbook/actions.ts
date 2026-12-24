@@ -7,6 +7,7 @@ import { resolveActor } from "@/lib/identity";
 import { parsePhotoRecordKey } from "@/lib/photo-record";
 import { fetchPhoto } from "@/lib/photos/server";
 import { log } from "@/lib/log";
+import { takeRateLimit } from "@/lib/rate-limit-server";
 
 export type SignState = { status: "idle" } | { status: "signed" } | { status: "error"; message: string; login?: boolean };
 
@@ -25,6 +26,9 @@ export async function signGuestbookAction(
 ): Promise<SignState> {
   const user = await getCurrentUser();
   if (!user) return { status: "error", message: "Sign in to sign this guestbook.", login: true };
+  if (!(await takeRateLimit("guestbook", user.did))) {
+    return { status: "error", message: "You've signed a lot of guestbooks in a short time. Please wait a few minutes." };
+  }
   if (!parsePhotoRecordKey(rkey)) return { status: "error", message: "That photo can't be found." };
   const owner = await resolveActor(ownerDid);
   const photo = owner ? await fetchPhoto(owner, rkey) : null;

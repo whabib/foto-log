@@ -394,6 +394,18 @@ gcloud monitoring policies create --project=foto-log-app \
 
 In a new shell, set `CHANNEL` again first with the `gcloud beta monitoring channels list` command above.
 
+## Rate limits
+
+`lib/rate-limit-server.ts` limits three actions, counted in the `rate_limit_hit` table (one row per action, keyed by a keyed hash of the IP address or DID, so no addresses are stored). The index tick deletes rows older than a day. Every Cloud Run instance shares the table, and each check and insert runs under an advisory lock on that bucket and key, so the limits hold across instances and against bursts. The sign-in limit uses the client address the load balancer appends to `X-Forwarded-For` (the entry before the load balancer's own address), not the leftmost entry, which the client can set (`lib/client-ip-server.ts`).
+
+| Action | Per | Limits | When over |
+|---|---|---|---|
+| Starting a sign-in (`/login`, or continuing after confirming a new account's email) | IP address | 20 in 10 minutes, 100 a day | Back to `/login` with "Too many sign-in attempts" |
+| Posting a photo (`POST /api/photos`), failed tries included | Member | 20 an hour, 60 a day | 429 with a message the post page shows |
+| Signing a guestbook or replying to an entry | Member | 10 in 10 minutes, 100 a day | The guestbook form shows the error |
+
+Sign-ups have their own per-IP limit (`signup_attempt`, [Signing up](pds.md#signing-up)), and notification codes have theirs ([Notifications](#notifications)).
+
 ## Photo views
 
 Photo views are counted in the `photo_view` table: one row per photo per hour (`view_hour`, the start of the UTC hour), with an `impressions` count. Nothing about the viewer is stored. A photo page or member page renders a signed, single-use token for its center photo (not for the photo's owner). Once the page has been visible for about 2.5 seconds, the browser POSTs the token to `/api/views`, once per photo per browser tab (kept in `sessionStorage`). The server counts it only if the signature is valid, it arrives between 2 seconds and 10 minutes after the page was rendered, it hasn't been used before (used tokens are kept in the `view_token` table, shared by every instance, until they expire), and the photo is in `photo_index`. A photo's counts are deleted with its `photo_index` row (a cascading foreign key), so a photo deleted and posted again under the same key starts from zero. Admins see the counts at `/admin/reports`.
