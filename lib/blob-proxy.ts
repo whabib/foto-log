@@ -4,7 +4,7 @@ import * as raw from "multiformats/codecs/raw";
 import { sha256 } from "multiformats/hashes/sha2";
 
 /**
- * The checks behind the image fallback proxy (app/api/blob/[did]/[cid]),
+ * The checks behind the image proxy (app/api/blob/[did]/[cid]),
  * kept free of server-only imports so they can be tested alone.
  */
 

@@ -20,11 +20,12 @@ import {
   type ThreadReplies,
   type WhoCanSignChoice,
 } from "./entries";
+import { appViewUrl } from "@/lib/appview";
 import { log } from "@/lib/log";
 import { guestbookReplied, guestbookSigned } from "@/lib/notify/producers-server";
 import { shownAvatar } from "@/lib/shown-profile-server";
 
-const APPVIEW = "https://public.api.bsky.app";
+const APPVIEW = appViewUrl();
 const POST_COLLECTION = "app.bsky.feed.post";
 const THREADGATE_COLLECTION = "app.bsky.feed.threadgate";
 
@@ -56,7 +57,7 @@ async function fetchThread(postUri: string): Promise<ThreadReplies | null> {
 }
 
 /**
- * Reads the guestbook of `ownerDid`'s photo post from Bluesky's public
+ * Reads the guestbook of `ownerDid`'s photo post from the public
  * AppView, plus entries signed here that it hasn't indexed yet. Empty if
  * the post isn't in the owner's repository or can't be read. If the
  * guestbook is full but its post isn't gated yet (the last reply came from
@@ -335,7 +336,7 @@ export async function setWhoCanSign(user: CurrentUser, ownerDid: string, postUri
 type Relationship = { followedByOwner: boolean; followsOwner: boolean };
 const relationships = new TtlCache<string, Relationship>(60_000, 5000);
 
-/** How `ownerDid` and `did` follow each other, from Bluesky's public AppView. Null if unknown. */
+/** How `ownerDid` and `did` follow each other, from the AppView (see appViewUrl). Null if unknown. */
 async function relationship(ownerDid: string, did: string): Promise<Relationship | null> {
   const key = `${ownerDid} ${did}`;
   const cached = relationships.get(key);

@@ -1,45 +1,46 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bannedMember, closedMember, member, memberSettings, photoIndex } from "@/lib/db/schema";
 
-// A fake database: each table has the DIDs that have a row in it.
-const rows = new Map<unknown, string[]>();
-const fakeDb = {
-  select: () => ({
-    from: (table: unknown) => ({
-      where: () => ({ limit: async () => (rows.get(table) ?? []).map((did) => ({ did })) }),
-    }),
-  }),
-};
-vi.mock("@/lib/db", () => ({ getDb: async () => fakeDb }));
+const query = vi.fn();
+vi.mock("@/lib/db", () => ({ getPool: async () => ({ query }) }));
 
-const { canServeBlobsOf } = await import("./blob-proxy-server");
-const DID = "did:plc:abc";
+const { canServeBlobsOf, forgetBlobAccess } = await import("./blob-proxy-server");
 
 describe("canServeBlobsOf", () => {
-  beforeEach(() => rows.clear());
+  beforeEach(() => query.mockReset());
 
-  it("serves members, members with indexed photos, and members with page settings", async () => {
-    rows.set(member, [DID]);
-    expect(await canServeBlobsOf(DID)).toBe(true);
-    rows.clear();
-    rows.set(photoIndex, [DID]);
-    expect(await canServeBlobsOf(DID)).toBe(true);
-    rows.clear();
-    rows.set(memberSettings, [DID]);
-    expect(await canServeBlobsOf(DID)).toBe(true);
+  it("asks the database once, checking membership, bans and deletions", async () => {
+    query.mockResolvedValue({ rows: [{ ok: true }] });
+    expect(await canServeBlobsOf("did:plc:one")).toBe(true);
+    const sql = String(query.mock.calls[0][0]);
+    for (const table of ["member", "photo_index", "member_settings", "banned_member", "closed_member"]) {
+      expect(sql).toContain(`FROM ${table} WHERE did = $1`);
+    }
+    expect(query.mock.calls[0][1]).toEqual(["did:plc:one"]);
   });
 
-  it("doesn't serve accounts foto-log doesn't know", async () => {
-    expect(await canServeBlobsOf(DID)).toBe(false);
+  it("doesn't serve accounts the query turns down", async () => {
+    query.mockResolvedValue({ rows: [{ ok: false }] });
+    expect(await canServeBlobsOf("did:plc:two")).toBe(false);
   });
 
-  it("doesn't serve banned members or members who deleted their foto-log", async () => {
-    rows.set(member, [DID]);
-    rows.set(photoIndex, [DID]);
-    rows.set(bannedMember, [DID]);
-    expect(await canServeBlobsOf(DID)).toBe(false);
-    rows.delete(bannedMember);
-    rows.set(closedMember, [DID]);
-    expect(await canServeBlobsOf(DID)).toBe(false);
+  it("shares a lookup between concurrent requests and reuses the answer", async () => {
+    query.mockResolvedValue({ rows: [{ ok: true }] });
+    const answers = await Promise.all([canServeBlobsOf("did:plc:three"), canServeBlobsOf("did:plc:three")]);
+    expect(answers).toEqual([true, true]);
+    expect(await canServeBlobsOf("did:plc:three")).toBe(true);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again after the answer is forgotten (a ban, a deleted foto-log)", async () => {
+    query.mockResolvedValueOnce({ rows: [{ ok: true }] }).mockResolvedValueOnce({ rows: [{ ok: false }] });
+    expect(await canServeBlobsOf("did:plc:four")).toBe(true);
+    forgetBlobAccess("did:plc:four");
+    expect(await canServeBlobsOf("did:plc:four")).toBe(false);
+  });
+
+  it("doesn't keep a failed lookup", async () => {
+    query.mockRejectedValueOnce(new Error("db down")).mockResolvedValueOnce({ rows: [{ ok: true }] });
+    await expect(canServeBlobsOf("did:plc:five")).rejects.toThrow("db down");
+    expect(await canServeBlobsOf("did:plc:five")).toBe(true);
   });
 });

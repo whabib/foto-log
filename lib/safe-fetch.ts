@@ -42,7 +42,27 @@ const safeBlobFetch = safeFetchWrap({
   timeout: 15000,
 });
 
-/** Like fetchFromPds, for image blobs up to 5 MB (MAX_BLOB_BYTES in lib/blob-proxy.ts). */
-export function fetchBlobFromPds(url: URL): Promise<Response> {
-  return safeBlobFetch(url, { redirect: "error", cache: "no-store" });
+/** Redirects a blob fetch may follow. */
+const MAX_BLOB_REDIRECTS = 2;
+
+/**
+ * Like fetchFromPds, for image blobs up to 5 MB (MAX_BLOB_BYTES in
+ * lib/blob-proxy.ts). Unlike other PDS calls this follows a couple of
+ * redirects, each checked the same way: Bluesky's PDSes answer getBlob with
+ * a redirect to their object storage. Only https destinations are followed;
+ * callers check the bytes against the blob's CID, so where they came from
+ * doesn't matter.
+ */
+export async function fetchBlobFromPds(url: URL, fetcher: typeof safeBlobFetch = safeBlobFetch): Promise<Response> {
+  let current = url;
+  for (let hops = 0; ; hops++) {
+    const res = await fetcher(current, { redirect: "manual", cache: "no-store" });
+    if (res.status < 300 || res.status >= 400 || res.status === 304) return res;
+    const location = res.headers.get("location");
+    await res.body?.cancel();
+    if (!location || hops >= MAX_BLOB_REDIRECTS) throw new Error(`Too many or empty redirects fetching ${url.host}`);
+    const next = new URL(location, current);
+    if (next.protocol !== "https:") throw new Error("Blob redirect to a non-https address");
+    current = next;
+  }
 }

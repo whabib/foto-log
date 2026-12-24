@@ -10,7 +10,7 @@ import { log } from "@/lib/log";
 
 /**
  * The profile foto-log falls back on for an account's photo and About Me:
- * its Bluesky profile, or null for accounts on pds.foto-log.com, which get
+ * its Bluesky profile (read from its own PDS), or null for accounts on pds.foto-log.com, which get
  * no fallbacks.
  */
 export async function fallbackProfile(actor: Actor): Promise<BlueskyProfile | null> {

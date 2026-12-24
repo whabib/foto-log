@@ -277,22 +277,32 @@ gcloud compute ssl-certificates describe foto-log-cert --global --project=foto-l
 
 Cloud Run ingress is `internal-and-cloud-load-balancing`, so public internet traffic must come through the load balancer; qualifying internal traffic can still reach the service directly. Direct public requests to the `*.run.app` URL return 404. The deploy workflow doesn't change this setting.
 
-### Image fallback proxy
+### Image proxy
 
-Pages load photos, thumbnails and member page images (title image, wallpaper) from Bluesky's CDN (`cdn.bsky.app`). If one fails to load, the browser switches to foto-log's own copy at `/api/blob/<did>/<cid>` (once per image, so a failing proxy can't loop). That route (`app/api/blob/[did]/[cid]/route.ts`):
+Pages load photos, thumbnails and member page images (title image, wallpaper, profile photos) from one of two copies, and switch to the other, once per image, if the first fails to load (so a failing fallback can't loop):
 
-- serves only foto-log members (in `member`, `photo_index` or `member_settings`) who aren't banned and haven't deleted their foto-log, so it isn't an open proxy for any ATProto blob (otherwise 404);
-- resolves the DID to its PDS and calls `com.atproto.sync.getBlob` through the SSRF-protected fetch (no private addresses, no redirects, 5 MB cap, 15 s timeout);
-- checks the bytes hash to the CID in the URL (502 if not) and sniffs the type from the bytes: only JPEG, PNG, WebP, GIF and AVIF are served, never SVG (415);
-- answers `Cache-Control: public, max-age=31536000, immutable` (a CID names exactly one file), with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: inline`. 400/404/415/502 get `public, max-age=60` so retries are absorbed; 500s aren't cached.
+- **Bluesky's CDN first** (the default): `cdn.bsky.app`, which serves blobs from any PDS, with foto-log's own copy as the fallback. Bluesky's CDN costs foto-log nothing.
+- **foto-log's own copy first** (`IMAGE_SOURCE=foto-log` on the Cloud Run service): `/api/blob/<did>/<cid>` (full size) and `/api/blob/<did>/<cid>/thumb` (thumbnails), with Bluesky's CDN as the fallback, so pages don't depend on Bluesky's services (#87). This moves image traffic onto our Cloud CDN bill: about $0.08/GB to visitors in North America, $0.0075 per 10,000 requests, and $0.01/GB to fill the cache from Cloud Run (prices checked 2026-12-23). A page with a photo and ten thumbnails is roughly 1 MB.
 
-Failures are logged as WARNING `Image proxy refused a blob` with `did`, `cid` and `reason` (`not_member`, `pds_not_found`, `unresolved`, `pds_error`, `fetch_failed`, `too_large`, `cid_mismatch`, `not_image`).
+To switch, set or remove the variable: `gcloud run services update foto-log-web --region=us-central1 --project=foto-log-app --update-env-vars=IMAGE_SOURCE=foto-log` (or `--remove-env-vars=IMAGE_SOURCE`). Image URLs are built when a page is rendered, so pages change right away; images already cached by browsers under the other URL aren't affected.
+
+The routes (`app/api/blob/[did]/[cid]/route.ts` and `…/thumb/route.ts`, both `lib/blob-proxy-route.ts`):
+
+- serve only foto-log members (in `member`, `photo_index` or `member_settings`) who aren't banned and haven't deleted their foto-log, so it isn't an open proxy for any ATProto blob (otherwise 404; the page then falls back to Bluesky's CDN, which is how avatars of non-members in Friends lists still show). The check is one query per DID, shared by concurrent requests and reused for a minute (`lib/blob-proxy-server.ts`); a ban or deleted foto-log drops it at once on that instance. Link previews (OpenGraph) for accounts it won't serve use Bluesky's CDN, since crawlers can't fall back;
+- resolve the DID to its PDS and call `com.atproto.sync.getBlob` through the SSRF-protected fetch (no private addresses, 5 MB cap, 15 s timeout). It follows up to two https redirects, each checked the same way, because Bluesky's PDSes answer getBlob with a redirect to their object storage. Before 2026-12-22 redirects were refused, so the proxy failed for every Bluesky-hosted member;
+- check the bytes hash to the CID in the URL (502 if not) and sniff the type from the bytes: only JPEG, PNG, WebP, GIF and AVIF are served, never SVG (415);
+- full size: serve the blob as stored (foto-log strips EXIF and location before uploading). Thumbnails: scaled with sharp to fit 640×640 (never enlarged), turned upright, metadata dropped, as a JPEG (`lib/blob-thumb.ts`); an image sharp can't decode, or over 25 million pixels, is a 415. Thumbnail requests are handled two at a time per instance, from download to resize, with up to 24 more waiting (holding nothing); past that the route answers 503 (not cached) before downloading, and the page falls back to Bluesky's CDN, so a burst can't run the 512 MiB instance out of memory;
+- answer `Cache-Control: public, max-age=31536000, immutable` (a CID names exactly one file), with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: inline`. 400/404/415/502 get `public, max-age=60` so retries are absorbed; 500s aren't cached.
+
+Cloud CDN (below) caches every image at the edge, so each one reaches Cloud Run (and the member's PDS) about once per edge location; the thumbnail is made once per cache fill.
+
+Failures are logged as WARNING `Image proxy refused a blob` with `did`, `cid` and `reason` (`not_member`, `pds_not_found`, `unresolved`, `pds_error`, `fetch_failed`, `too_large`, `cid_mismatch`, `not_image`, `undecodable`), and `thumb`.
 
 #### Cloud CDN
 
 Turned on 2026-11-30 (approved by Warren), with the command below.
 
-Cloud CDN caches proxied images at the edge, so fallback requests don't all reach Cloud Run. It runs on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`.
+Cloud CDN caches proxied images at the edge, so image requests don't all reach Cloud Run. It runs on the backend service with cache mode `USE_ORIGIN_HEADERS`, which caches only responses that say they're public (the image proxy, Next's `/_next/static` files) and leaves pages alone: dynamic pages send `private, no-cache, no-store`.
 
 The cache key must include Next's router headers. Next adds `Vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch` to every App Router response, the image proxy included, and the route can't remove it. Cloud CDN won't cache a response whose `Vary` names a header outside its short allowed list (`Accept`, `Accept-Encoding`, `Origin` and a few others) unless that header is part of the cache key. With those four headers in the cache key, the proxy's images are cacheable, and if a public page is ever cached, its HTML and its RSC payload (which Next serves at the same URL) get separate entries. Image requests don't send those headers, so all of them share one entry per URL.
 

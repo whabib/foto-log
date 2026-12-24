@@ -75,7 +75,7 @@ Images a member uploads to customize their fotolog page live in a `com.foto-log.
 
 ## Profile photo and About Me
 
-What foto-log shows for an account (`lib/shown-profile-server.ts`, `pickShownProfile()`): its `avatar` and `aboutMe` from this record, else the avatar and bio (`description`) of its Bluesky profile, from the public AppView, unless `hideBio` is set. Accounts on pds.foto-log.com get no fallbacks: they show only what they set here, and a placeholder otherwise.
+What foto-log shows for an account (`lib/shown-profile-server.ts`, `pickShownProfile()`): its `avatar` and `aboutMe` from this record, else the avatar and bio (`description`) of its Bluesky profile (the `app.bsky.actor.profile` record, read from the account's own PDS rather than Bluesky's AppView, so it works wherever the account is hosted), unless `hideBio` is set. Accounts on pds.foto-log.com get no fallbacks: they show only what they set here, and a placeholder otherwise.
 
 The About Me is rendered by `lib/about-text.ts`. Raw HTML is shown as text, images aren't loaded, and the only links are http(s) addresses that show where they go: a bare address links as itself, and a Markdown link `[label](url)` shows its label followed by the address as the link. A profile bio is plain text, with line breaks kept and addresses linked.
 - Writing the record needs the `repo:com.foto-log.profile` OAuth scope. Members who signed in before it was added are asked to sign in again.
