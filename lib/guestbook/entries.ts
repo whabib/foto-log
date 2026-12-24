@@ -1,3 +1,6 @@
+import { actionForValue } from "@/lib/moderation";
+
+
 /** Default number of entries a photo's guestbook takes before it closes. */
 export const DEFAULT_GUESTBOOK_CAP = 100;
 /** Bluesky's limit on post text. */
@@ -27,6 +30,8 @@ export type GuestbookEntry = {
   parentUri?: string;
   /** Threaded replies to this entry, oldest first. */
   replies: GuestbookEntry[];
+  /** True when a moderation label covers the entry until the reader chooses to see it. */
+  covered?: boolean;
 };
 
 export type Guestbook = {
@@ -102,7 +107,6 @@ export type ThreadReplies = {
 };
 
 /** Labels that mean a post shouldn't be shown at all. */
-const HIDING_LABELS = new Set(["!hide", "!takedown", "!suspend"]);
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null;
@@ -142,7 +146,9 @@ function parseReplies(replies: unknown, hidden: Set<string>, depth: number, pare
     const cid = str(post.cid);
     if (!uri || !cid || hidden.has(uri)) continue;
     const labels = Array.isArray(post.labels) ? post.labels : [];
-    if (labels.some((l) => isObj(l) && HIDING_LABELS.has(String(l.val)))) continue;
+    const actions = labels.filter(isObj).map((l) => actionForValue(String(l.val)));
+    if (actions.includes("hide")) continue;
+    const covered = actions.includes("blur");
     const author = isObj(post.author) ? post.author : {};
     const record = isObj(post.record) ? post.record : {};
     const did = str(author.did);
@@ -162,6 +168,7 @@ function parseReplies(replies: unknown, hidden: Set<string>, depth: number, pare
       createdAt: str(record.createdAt) ?? str(post.indexedAt) ?? "",
       ...(parentUri ? { parentUri } : {}),
       replies: parseReplies(reply.replies, hidden, depth + 1, uri),
+      ...(covered ? { covered } : {}),
     });
   }
   return sortEntries(entries);

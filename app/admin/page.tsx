@@ -38,6 +38,9 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
       <p>
         <Link href="/admin/reports">Reports</Link>: photo views by photo and by member.
       </p>
+      <p>
+        <Link href="/admin/moderation">Moderation</Link>: what Bluesky&apos;s moderators have labeled, and overrides.
+      </p>
       <h2>Sign-up</h2>
       <p>
         New accounts on pds.foto-log.com, made at <Link href="/signup">foto-log.com/signup</Link>.{" "}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import CdnImg from "@/app/components/CdnImg";
+import Covered from "@/app/components/Covered";
 import { RichText } from "@atproto/api";
 import LocalTime from "@/app/components/LocalTime";
 import {
@@ -72,7 +73,13 @@ function Entries({
                 </>
               )}
             </p>
-            <EntryText entry={e} />
+            {e.covered ? (
+              <Covered kind="entry" reason="sensitive content">
+                <EntryText entry={e} />
+              </Covered>
+            ) : (
+              <EntryText entry={e} />
+            )}
             {/* Replies below the deepest level we read wouldn't show here. */}
             {canReply && depth < MAX_REPLY_DEPTH && <ReplyButton ownerDid={ownerDid} rkey={rkey} entryUri={e.uri} />}
             {e.replies.length > 0 && (

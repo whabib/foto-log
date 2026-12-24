@@ -2,7 +2,7 @@ import "server-only";
 import { isValidRecordKey } from "@atproto/syntax";
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { getDb, withTryLock } from "@/lib/db";
-import { appState, bannedMember, deletedPost, member, photoIndex } from "@/lib/db/schema";
+import { appState, deletedPost, member, photoIndex } from "@/lib/db/schema";
 import { friendEntryFromRecord } from "@/lib/friends";
 import { backfillFriends, indexFriend, unindexFriend } from "@/lib/friends-server";
 import { resolveActor } from "@/lib/identity";
@@ -20,6 +20,7 @@ import {
 import { assertValidPhotoRecord, type PhotoRecord } from "@/lib/photo-record";
 import { deletePhotoAfterPost, scanPhotos } from "@/lib/photos/server";
 import { pruneViewTokens } from "@/lib/views-server";
+import { backfillMemberLabels, catchUpLabels, type LabelCatchUp } from "@/lib/moderation-server";
 import { photoCreatedOnJetstream } from "@/lib/notify/producers-server";
 import { log } from "@/lib/log";
 
@@ -189,6 +190,7 @@ export async function backfillOnSignIn(did: string): Promise<void> {
     const db = await getDb();
     const [row] = await db.select({ at: member.backfilledAt }).from(member).where(eq(member.did, did)).limit(1);
     if (!row || row.at) return;
+    void backfillMemberLabels(did);
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       backfillMember(did).catch((err) => log.warn("Sign-in backfill failed; the indexer will retry", { did, err })),
@@ -235,7 +237,8 @@ export async function recentPhotos(limit: number): Promise<(IndexedPhoto & { nam
       FROM ${photoIndex} p
       JOIN ${member} m ON m.did = p.did
       WHERE p.created_at <= now() + interval '5 minutes'
-        AND NOT EXISTS (SELECT 1 FROM ${bannedMember} b WHERE b.did = p.did)
+        AND NOT EXISTS (SELECT 1 FROM hidden_member h WHERE h.did = p.did)
+        AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = p.did AND f.rkey = p.rkey)
       ORDER BY p.did, p.created_at DESC
     ) latest
     ORDER BY created_at DESC
@@ -528,17 +531,30 @@ async function backfillPending(): Promise<{ backfilled: number; refreshed: numbe
 /**
  * One run of the indexer: Jetstream catch-up, then deleting photos whose
  * Bluesky posts were deleted, then a few pending member backfills (or one
- * refresh of a member backfilled long ago) and Friends/Favorites list backfills. Returns null if another
- * instance is already running it.
+ * refresh of a member backfilled long ago) and Friends/Favorites list backfills, then moderation labels
+ * from Bluesky's label stream. Returns null if another instance is already running it.
  */
-export async function indexTick(): Promise<
-  { catchUp: CatchUpResult; postDeletes: number; backfilled: number; refreshed: number; friendLists: number } | null
-> {
+export async function indexTick(): Promise<{
+  catchUp: CatchUpResult;
+  postDeletes: number;
+  backfilled: number;
+  refreshed: number;
+  friendLists: number;
+  labels: LabelCatchUp | null;
+} | null> {
   return withTryLock("photo-index-tick", async () => {
     const result = await catchUp();
     const postDeletes = await deletePhotosOfDeletedPosts();
     const { backfilled, refreshed, friendLists } = await backfillPending();
     await pruneViewTokens();
-    return { catchUp: result, postDeletes, backfilled, refreshed, friendLists };
+    // Labels are on their own stream; a failure there mustn't fail the photo index.
+    let labels: LabelCatchUp | null = null;
+    try {
+      labels = await catchUpLabels();
+      if (labels.stoppedBy === "error") log.warn("Moderation label catch-up stopped early", { ...labels });
+    } catch (err) {
+      log.error("Moderation label catch-up failed", { err });
+    }
+    return { catchUp: result, postDeletes, backfilled, refreshed, friendLists, labels };
   });
 }

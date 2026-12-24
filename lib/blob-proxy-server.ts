@@ -20,7 +20,7 @@ async function lookUp(did: string): Promise<boolean> {
        OR EXISTS (SELECT 1 FROM photo_index WHERE did = $1)
        OR EXISTS (SELECT 1 FROM member_settings WHERE did = $1)
      )
-     AND NOT EXISTS (SELECT 1 FROM banned_member WHERE did = $1)
+     AND NOT EXISTS (SELECT 1 FROM hidden_member WHERE did = $1)
      AND NOT EXISTS (SELECT 1 FROM closed_member WHERE did = $1) AS ok`,
     [did],
   );

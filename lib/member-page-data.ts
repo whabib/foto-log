@@ -12,6 +12,8 @@ import { getMemberImages } from "@/lib/member-profile-server";
 import { pickShownProfile } from "@/lib/member-profile";
 import { fallbackProfile, shownAvatars } from "@/lib/shown-profile-server";
 import { getMemberSettings } from "@/lib/member-settings-server";
+import { accountModeration, entriesModeration, photosModeration } from "@/lib/moderation-server";
+import { type Moderation, NO_MODERATION } from "@/lib/moderation";
 import { getGroup, isGroupPostBy, memberCount, membership, type Group, type MembershipStatus } from "@/lib/groups-server";
 import { resolveActor } from "@/lib/identity";
 import { isValidDateKey, parsePhotoRecordKey, photoRecordKey } from "@/lib/photo-record";
@@ -45,8 +47,13 @@ export type ShownAbout = { html: string; source: "foto-log" | "bio" };
 export const loadMemberPage = cache(async (actorParam: string, date?: string) => {
   const key = date === undefined ? null : keyForSegment(date);
   if (date !== undefined && !key) return null;
-  const owner = await resolveMemberPage(actorParam, date ? `/${date}` : "");
+  const owner = await resolveMemberPage(actorParam, date ? `/${date}` : "", true);
   if (!owner) return null;
+  const removed = await accountModeration(owner.did);
+  if (removed.action === "hide") {
+    // Only a notice: none of the fotolog's photos, text or images.
+    return { removed: true as const, owner, values: removed.values, signedIn: (await getCurrentUser()) !== null };
+  }
 
   const [recent, dayPhoto, settings, profile, user, images, group] = await Promise.all([
     listPhotos(owner, { limit: RECENT_PHOTOS }),
@@ -79,7 +86,17 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   const onList = user && user.did !== owner.did ? isOnList(user.did, owner.did) : null;
   // Only members can be added; anyone else gets an invite instead.
   const ownerIsMember = onList ? isMember(owner.did) : null;
-  const guestbook = photo ? await withAuthorNames(await getGuestbook(owner.did, photo.record.post.uri)) : null;
+  const guestbook = photo ? await withEntryModeration(await withAuthorNames(await getGuestbook(owner.did, photo.record.post.uri))) : null;
+  // Labels on the center photo and the rail's photos (their posts, records and the account).
+  const shownPhotos = [...(photo ? [photo] : []), ...rail];
+  const moderation = await photosModeration(
+    shownPhotos.map((p) => ({ did: owner.did, postUri: p.record.post.uri, recordUri: p.uri })),
+  ).catch((err) => {
+    log.warn("Couldn't load photo moderation", { did: owner.did, err });
+    return new Map<string, Moderation>();
+  });
+  const photoModeration = photo ? (moderation.get(photo.uri) ?? NO_MODERATION) : NO_MODERATION;
+  const railModeration = Object.fromEntries(rail.map((p) => [p.rkey, moderation.get(p.uri)?.action ?? "none"]));
   // Why the viewer can't sign an open guestbook, if they can't.
   const signBlocked =
     guestbook && user && !guestbook.closed && !(await mayReply(guestbook, owner.did, user.did))
@@ -102,7 +119,10 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   const about: ShownAbout | null = shown.about ? { html: renderAbout(shown.about), source: shown.about.source } : null;
   const isOwner = user?.did === owner.did;
   return {
+    removed: false as const,
     owner,
+    photoModeration,
+    railModeration,
     onViewerList,
     canAdd,
     guestbook,
@@ -115,8 +135,8 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
     older,
     newer,
     isOwner,
-    // The owner's own visits don't count as views.
-    viewToken: photo && !isOwner ? issueViewToken(owner.did, photo.rkey) : null,
+    // The owner's own visits don't count as views, and neither do views of a removed photo.
+    viewToken: photo && !isOwner && photoModeration.action !== "hide" ? issueViewToken(owner.did, photo.rkey) : null,
     signedIn: user !== null,
     signBlocked,
     group: groupInfo,
@@ -177,4 +197,27 @@ async function withAuthorNames(guestbook: Guestbook): Promise<Guestbook> {
       replies: named(e.replies),
     }));
   return { ...guestbook, entries: named(guestbook.entries) };
+}
+
+/**
+ * Applies foto-log's saved labels and admin overrides to guestbook entries,
+ * on top of the labels the AppView already sent with them: a removed entry
+ * is dropped with its replies, and a covered one is marked.
+ */
+async function withEntryModeration(guestbook: Guestbook): Promise<Guestbook> {
+  if (guestbook.entries.length === 0) return guestbook;
+  const all = Array.from(allEntries(guestbook.entries), (e) => ({ uri: e.uri, did: e.author.did }));
+  const moderation = await entriesModeration(all).catch((err) => {
+    log.warn("Couldn't load guestbook moderation", { err });
+    return new Map<string, Moderation>();
+  });
+  const apply = (entries: GuestbookEntry[]): GuestbookEntry[] =>
+    entries.flatMap((e) => {
+      const m = moderation.get(e.uri);
+      const action = m?.action === "hide" ? "hide" : m?.action === "blur" || e.covered ? "blur" : "none";
+      if (action === "hide") return [];
+      return [{ ...e, covered: action === "blur", replies: apply(e.replies) }];
+    });
+  const entries = apply(guestbook.entries);
+  return { ...guestbook, entries };
 }

@@ -8,11 +8,11 @@ const { canServeBlobsOf, forgetBlobAccess } = await import("./blob-proxy-server"
 describe("canServeBlobsOf", () => {
   beforeEach(() => query.mockReset());
 
-  it("asks the database once, checking membership, bans and deletions", async () => {
+  it("asks the database once, checking membership, bans, moderation and deletions", async () => {
     query.mockResolvedValue({ rows: [{ ok: true }] });
     expect(await canServeBlobsOf("did:plc:one")).toBe(true);
     const sql = String(query.mock.calls[0][0]);
-    for (const table of ["member", "photo_index", "member_settings", "banned_member", "closed_member"]) {
+    for (const table of ["member", "photo_index", "member_settings", "hidden_member", "closed_member"]) {
       expect(sql).toContain(`FROM ${table} WHERE did = $1`);
     }
     expect(query.mock.calls[0][1]).toEqual(["did:plc:one"]);

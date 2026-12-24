@@ -39,7 +39,7 @@ export async function memberDirectory(
 ): Promise<{ members: DirectoryMember[]; total: number }> {
   const pool = await getPool();
   const visible = `NOT EXISTS (SELECT 1 FROM fotolog_group g WHERE g.did = m.did)
-    AND NOT EXISTS (SELECT 1 FROM banned_member b WHERE b.did = m.did)`;
+    AND NOT EXISTS (SELECT 1 FROM hidden_member b WHERE b.did = m.did)`;
   const sortName = `lower(coalesce(CASE WHEN m.show_fotolog_name THEN m.fotolog_name END, m.handle, m.did))`;
   const order =
     sort === "recent"
@@ -67,6 +67,7 @@ export async function memberDirectory(
        LEFT JOIN LATERAL (
          SELECT rkey, image_cid, alt, created_at FROM photo_index
          WHERE did = m.did AND created_at <= now() + interval '5 minutes'
+           AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = photo_index.did AND f.rkey = photo_index.rkey)
          ORDER BY created_at DESC LIMIT 1
        ) p ON true
        WHERE ${visible}

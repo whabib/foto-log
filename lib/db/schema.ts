@@ -1,4 +1,6 @@
-import { boolean, foreignKey, index, integer, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, foreignKey, index, integer, pgTable, pgView, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { HIDE_VALUES, IGNORED_VALUES } from "@/lib/moderation";
 
 /** In-progress OAuth authorizations. Values are encrypted; rows expire after an hour. */
 export const oauthState = pgTable(
@@ -454,3 +456,83 @@ export const notificationSent = pgTable(
     index("notification_sent_sent_at_idx").on(t.sentAt),
   ],
 );
+
+/**
+ * Active moderation labels on members' accounts and records (issue #8),
+ * from Bluesky's moderation service's label stream. `uri` is the subject:
+ * a DID for the account, or an at:// URI; `subject_did`, `collection` and
+ * `rkey` split it, so a photo's labels can be found from its post. A
+ * negation from the labeler deletes the row. Expired labels stay until the
+ * next one replaces them, but don't count.
+ */
+export const moderationLabel = pgTable(
+  "moderation_label",
+  {
+    src: text("src").notNull(),
+    uri: text("uri").notNull(),
+    val: text("val").notNull(),
+    subjectDid: text("subject_did").notNull(),
+    collection: text("collection"),
+    rkey: text("rkey"),
+    cts: timestamp("cts", { withTimezone: true }).notNull(),
+    exp: timestamp("exp", { withTimezone: true }),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.src, t.uri, t.val] }), index("moderation_label_subject_idx").on(t.subjectDid, t.rkey)],
+);
+
+/**
+ * An admin's decision on a label subject (a DID or at:// URI), from
+ * /admin/moderation: "show" ignores its labels, "hide" hides it.
+ */
+export const moderationOverride = pgTable("moderation_override", {
+  subject: text("subject").primaryKey(),
+  action: text("action").notNull(),
+  by: text("by").notNull(),
+  note: text("note"),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+const valueList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v.replace(/'/g, "''")}'`).join(", "));
+
+/**
+ * Accounts whose fotolog is gone from foto-log's pages and lists: banned by
+ * an admin, or hidden by a moderation label on the account (unless an
+ * admin chose to show it), or hidden by an admin.
+ */
+export const hiddenMember = pgView("hidden_member", { did: text("did").notNull() }).as(sql`
+  SELECT did FROM banned_member
+  UNION
+  SELECT l.subject_did FROM moderation_label l
+  WHERE l.collection IS NULL AND l.val IN (${valueList(HIDE_VALUES)})
+    AND (l.exp IS NULL OR l.exp > now())
+    AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
+  UNION
+  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%'`);
+
+/**
+ * Indexed photos with a moderation label that covers or hides them, on the
+ * photo's Bluesky post, the photo record, or the account. `hide` is true
+ * when the photo is removed rather than covered. Kept out of the home page.
+ */
+export const flaggedPhoto = pgView("flagged_photo", {
+  did: text("did").notNull(),
+  rkey: text("rkey").notNull(),
+  hide: boolean("hide").notNull(),
+}).as(sql`
+  SELECT p.did, p.rkey, bool_or(f.hide) AS hide
+  FROM photo_index p
+  JOIN (
+    SELECT l.subject_did, l.collection, l.rkey, l.val IN (${valueList(HIDE_VALUES)}) AS hide
+    FROM moderation_label l
+    WHERE (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN (${valueList(IGNORED_VALUES)})
+      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
+    UNION ALL
+    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true
+    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'
+  ) f ON f.subject_did = p.did AND (
+    f.collection IS NULL
+    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey)
+    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey)
+  )
+  GROUP BY p.did, p.rkey`);

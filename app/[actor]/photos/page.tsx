@@ -229,7 +229,16 @@ async function WeekView({ owner, sunday, range }: { owner: Member; sunday: strin
 function Thumb({ owner, photo, label }: { owner: Member; photo: CalendarPhoto; label: string }) {
   return (
     <Link href={photoKeyPath(owner, photo.rkey)} className="calendar-photo" title={label}>
-      <CdnImg src={thumbnailUrl(owner.did, photo.imageCid)} alt={photo.alt || `Photo from ${label}`} loading="lazy" />
+      {photo.moderation === "hide" ? (
+        <span className="thumb-removed">Removed</span>
+      ) : (
+        <CdnImg
+          className={photo.moderation === "blur" ? "thumb-covered" : undefined}
+          src={thumbnailUrl(owner.did, photo.imageCid)}
+          alt={photo.moderation === "blur" ? `Covered photo from ${label}` : photo.alt || `Photo from ${label}`}
+          loading="lazy"
+        />
+      )}
     </Link>
   );
 }

@@ -1,0 +1,48 @@
+CREATE TABLE "moderation_label" (
+	"src" text NOT NULL,
+	"uri" text NOT NULL,
+	"val" text NOT NULL,
+	"subject_did" text NOT NULL,
+	"collection" text,
+	"rkey" text,
+	"cts" timestamp with time zone NOT NULL,
+	"exp" timestamp with time zone,
+	"received_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "moderation_label_src_uri_val_pk" PRIMARY KEY("src","uri","val")
+);
+--> statement-breakpoint
+CREATE TABLE "moderation_override" (
+	"subject" text PRIMARY KEY NOT NULL,
+	"action" text NOT NULL,
+	"by" text NOT NULL,
+	"note" text,
+	"at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX "moderation_label_subject_idx" ON "moderation_label" USING btree ("subject_did","rkey");--> statement-breakpoint
+CREATE VIEW "public"."flagged_photo" AS (
+  SELECT p.did, p.rkey, bool_or(f.hide) AS hide
+  FROM photo_index p
+  JOIN (
+    SELECT l.subject_did, l.collection, l.rkey, l.val IN ('!hide', '!takedown', '!suspend') AS hide
+    FROM moderation_label l
+    WHERE (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')
+      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
+    UNION ALL
+    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true
+    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'
+  ) f ON f.subject_did = p.did AND (
+    f.collection IS NULL
+    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey)
+    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey)
+  )
+  GROUP BY p.did, p.rkey);--> statement-breakpoint
+CREATE VIEW "public"."hidden_member" AS (
+  SELECT did FROM banned_member
+  UNION
+  SELECT l.subject_did FROM moderation_label l
+  WHERE l.collection IS NULL AND l.val IN ('!hide', '!takedown', '!suspend')
+    AND (l.exp IS NULL OR l.exp > now())
+    AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
+  UNION
+  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%');
