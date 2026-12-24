@@ -169,7 +169,7 @@ export default function MemberPage(props: MemberPageProps) {
                     <Link
                       href={storedPhotoPath(owner, p)}
                       aria-current={p.rkey === photo?.rkey ? "page" : undefined}
-                      aria-label={p.record.alt ? undefined : `Photo from ${formatShortDay(p.record.displayDate)}`}
+                      aria-label={railLabel(p, props.railModeration?.[p.rkey] ?? "none")}
                     >
                       {props.railModeration?.[p.rkey] === "hide" ? (
                         <span className="thumb-removed">Removed</span>
@@ -412,6 +412,14 @@ function CenterPhoto({
       )}
     </>
   );
+}
+
+/** A rail link's name: covered and removed photos say so (their alt text isn't shown); others use their alt text. */
+function railLabel(p: StoredPhoto, action: ModerationAction): string | undefined {
+  const day = formatShortDay(p.record.displayDate);
+  if (action === "hide") return `Removed photo from ${day}`;
+  if (action === "blur") return `Covered photo from ${day}`;
+  return p.record.alt ? undefined : `Photo from ${day}`;
 }
 
 function NoPhotos({ isOwner, postHref }: { isOwner: boolean; postHref: string | null }) {

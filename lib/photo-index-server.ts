@@ -20,7 +20,7 @@ import {
 import { assertValidPhotoRecord, type PhotoRecord } from "@/lib/photo-record";
 import { deletePhotoAfterPost, scanPhotos } from "@/lib/photos/server";
 import { pruneViewTokens } from "@/lib/views-server";
-import { backfillMemberLabels, catchUpLabels, type LabelCatchUp } from "@/lib/moderation-server";
+import { catchUpLabels, type LabelCatchUp, MAX_LABEL_LAG_MS } from "@/lib/moderation-server";
 import { photoCreatedOnJetstream } from "@/lib/notify/producers-server";
 import { log } from "@/lib/log";
 
@@ -190,7 +190,6 @@ export async function backfillOnSignIn(did: string): Promise<void> {
     const db = await getDb();
     const [row] = await db.select({ at: member.backfilledAt }).from(member).where(eq(member.did, did)).limit(1);
     if (!row || row.at) return;
-    void backfillMemberLabels(did);
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       backfillMember(did).catch((err) => log.warn("Sign-in backfill failed; the indexer will retry", { did, err })),
@@ -548,12 +547,18 @@ export async function indexTick(): Promise<{
     const { backfilled, refreshed, friendLists } = await backfillPending();
     await pruneViewTokens();
     // Labels are on their own stream; a failure there mustn't fail the photo index.
+    // Both failures below are ERRORs that the "moderation labels" alert policy matches (infra/monitoring).
     let labels: LabelCatchUp | null = null;
     try {
       labels = await catchUpLabels();
-      if (labels.stoppedBy === "error") log.warn("Moderation label catch-up stopped early", { ...labels });
+      const lagMs = labels.newest ? Date.now() - labels.newest.getTime() : null;
+      if (labels.stoppedBy === "error") {
+        log.error("Moderation labels: catch-up failed", { labels });
+      } else if (lagMs !== null && lagMs > MAX_LABEL_LAG_MS) {
+        log.error("Moderation labels: the stream is behind", { labels, lagSeconds: Math.round(lagMs / 1000) });
+      }
     } catch (err) {
-      log.error("Moderation label catch-up failed", { err });
+      log.error("Moderation labels: catch-up failed", { err });
     }
     return { catchUp: result, postDeletes, backfilled, refreshed, friendLists, labels };
   });

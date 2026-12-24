@@ -1,5 +1,5 @@
 {
-  "id": "a19fac4a-199b-411b-b4fa-d043f5bdffb7",
+  "id": "8128aa7e-eec1-4953-98c4-0d2d21544235",
   "prevId": "3d98e45d-3bb7-4394-b4f4-789e33fa630a",
   "version": "7",
   "dialect": "postgresql",
@@ -501,6 +501,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "labels_checked_at": {
+          "name": "labels_checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -615,6 +621,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "neg": {
+          "name": "neg",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "subject_did": {
           "name": "subject_did",
@@ -1906,7 +1919,7 @@
           "notNull": true
         }
       },
-      "definition": "\n  SELECT p.did, p.rkey, bool_or(f.hide) AS hide\n  FROM photo_index p\n  JOIN (\n    SELECT l.subject_did, l.collection, l.rkey, l.val IN ('!hide', '!takedown', '!suspend') AS hide\n    FROM moderation_label l\n    WHERE (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')\n      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n    UNION ALL\n    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true\n    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'\n  ) f ON f.subject_did = p.did AND (\n    f.collection IS NULL\n    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey)\n    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey)\n  )\n  GROUP BY p.did, p.rkey",
+      "definition": "\n  SELECT p.did, p.rkey, bool_or(f.hide) AS hide\n  FROM photo_index p\n  JOIN (\n    SELECT l.subject_did, l.collection, l.rkey, l.val IN ('!hide', '!takedown', '!suspend') AS hide\n    FROM moderation_label l\n    WHERE NOT l.neg AND (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')\n      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n    UNION ALL\n    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true\n    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'\n  ) f ON f.subject_did = p.did AND (\n    f.collection IS NULL\n    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey)\n    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey)\n  )\n  GROUP BY p.did, p.rkey",
       "name": "flagged_photo",
       "schema": "public",
       "isExisting": false,
@@ -1921,7 +1934,7 @@
           "notNull": true
         }
       },
-      "definition": "\n  SELECT did FROM banned_member\n  UNION\n  SELECT l.subject_did FROM moderation_label l\n  WHERE l.collection IS NULL AND l.val IN ('!hide', '!takedown', '!suspend')\n    AND (l.exp IS NULL OR l.exp > now())\n    AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n  UNION\n  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%'",
+      "definition": "\n  SELECT did FROM banned_member\n  UNION\n  SELECT l.subject_did FROM moderation_label l\n  WHERE l.collection IS NULL AND NOT l.neg AND l.val IN ('!hide', '!takedown', '!suspend')\n    AND (l.exp IS NULL OR l.exp > now())\n    AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n  UNION\n  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%'",
       "name": "hidden_member",
       "schema": "public",
       "isExisting": false,

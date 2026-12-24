@@ -35,7 +35,7 @@ describe("parseGuestbook", () => {
     expect(g.closed).toBe(false);
   });
 
-  it("skips hidden, labeled, blocked and deleted replies", () => {
+  it("skips hidden, blocked and deleted replies, and keeps labels for the page to apply", () => {
     const g = parseGuestbook(
       thread(
         [
@@ -48,7 +48,8 @@ describe("parseGuestbook", () => {
         { record: { hiddenReplies: ["at://did:plc:u3/app.bsky.feed.post/r3"] } },
       ),
     );
-    expect(g.entries.map((e) => e.author.handle)).toEqual(["u1.test"]);
+    expect(g.entries.map((e) => e.author.handle)).toEqual(["u1.test", "u2.test"]);
+    expect(g.entries[1].labels).toEqual(["!hide"]);
   });
 
   it("is closed when a threadgate allows nobody, or the cap is reached", () => {

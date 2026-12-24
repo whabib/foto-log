@@ -6,7 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const canServeBlobsOf = vi.fn();
 const resolveActor = vi.fn();
 const fetchBlobFromPds = vi.fn();
-vi.mock("@/lib/blob-proxy-server", () => ({ canServeBlobsOf: (did: string) => canServeBlobsOf(did) }));
+const isRemovedImage = vi.fn(async (_did: string, _cid: string) => false);
+vi.mock("@/lib/blob-proxy-server", () => ({
+  canServeBlobsOf: (did: string) => canServeBlobsOf(did),
+  isRemovedImage: (did: string, cid: string) => isRemovedImage(did, cid),
+}));
 vi.mock("@/lib/identity", () => ({ resolveActor: (did: string) => resolveActor(did) }));
 vi.mock("@/lib/safe-fetch", () => ({ fetchBlobFromPds: (url: URL) => fetchBlobFromPds(url) }));
 vi.mock("@/lib/log", () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -76,6 +80,13 @@ describe("GET /api/blob/[did]/[cid]", () => {
     const res = await get(DID, await cidOf(JPEG));
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(fetchBlobFromPds).not.toHaveBeenCalled();
+  });
+
+  it("404s for a photo that moderation removed, without fetching it", async () => {
+    isRemovedImage.mockResolvedValueOnce(true);
+    const res = await get(DID, await cidOf(JPEG));
+    expect(res.status).toBe(404);
     expect(fetchBlobFromPds).not.toHaveBeenCalled();
   });
 

@@ -2752,3 +2752,13 @@ body:has(.member-theme) .account-menu li button:hover {
   color: var(--muted);
   border: 1px dashed var(--border);
 }
+
+.admin-search {
+  margin: 16px 0;
+}
+
+.admin-search input {
+  font: inherit;
+  padding: 4px 8px;
+  min-width: 280px;
+}

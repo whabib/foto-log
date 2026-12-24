@@ -1,5 +1,3 @@
-import { actionForValue } from "@/lib/moderation";
-
 
 /** Default number of entries a photo's guestbook takes before it closes. */
 export const DEFAULT_GUESTBOOK_CAP = 100;
@@ -30,7 +28,9 @@ export type GuestbookEntry = {
   parentUri?: string;
   /** Threaded replies to this entry, oldest first. */
   replies: GuestbookEntry[];
-  /** True when a moderation label covers the entry until the reader chooses to see it. */
+  /** Moderation label values the AppView sent with the entry; the page decides what they do (lib/member-page-data.ts). */
+  labels?: string[];
+  /** Set by the page: a moderation label covers the entry until the reader chooses to see it. */
   covered?: boolean;
 };
 
@@ -145,10 +145,10 @@ function parseReplies(replies: unknown, hidden: Set<string>, depth: number, pare
     const uri = str(post.uri);
     const cid = str(post.cid);
     if (!uri || !cid || hidden.has(uri)) continue;
-    const labels = Array.isArray(post.labels) ? post.labels : [];
-    const actions = labels.filter(isObj).map((l) => actionForValue(String(l.val)));
-    if (actions.includes("hide")) continue;
-    const covered = actions.includes("blur");
+    const labels = (Array.isArray(post.labels) ? post.labels : [])
+      .filter(isObj)
+      .map((l) => str(l.val))
+      .filter((v): v is string => !!v);
     const author = isObj(post.author) ? post.author : {};
     const record = isObj(post.record) ? post.record : {};
     const did = str(author.did);
@@ -168,7 +168,7 @@ function parseReplies(replies: unknown, hidden: Set<string>, depth: number, pare
       createdAt: str(record.createdAt) ?? str(post.indexedAt) ?? "",
       ...(parentUri ? { parentUri } : {}),
       replies: parseReplies(reply.replies, hidden, depth + 1, uri),
-      ...(covered ? { covered } : {}),
+      ...(labels.length > 0 ? { labels } : {}),
     });
   }
   return sortEntries(entries);

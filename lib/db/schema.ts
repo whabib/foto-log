@@ -75,6 +75,12 @@ export const member = pgTable("member", {
   avatarAsOf: timestamp("avatar_as_of", { withTimezone: true }),
   /** When the member's Friends/Favorites list was last copied into friend_index; null until then. */
   friendsIndexedAt: timestamp("friends_indexed_at", { withTimezone: true }),
+  /**
+   * When the member's existing moderation labels were last looked up with
+   * queryLabels (after their photos are indexed); null until then, or after
+   * the label stream lost history and every member needs a fresh look.
+   */
+  labelsCheckedAt: timestamp("labels_checked_at", { withTimezone: true }),
 });
 
 /**
@@ -462,8 +468,9 @@ export const notificationSent = pgTable(
  * from Bluesky's moderation service's label stream. `uri` is the subject:
  * a DID for the account, or an at:// URI; `subject_did`, `collection` and
  * `rkey` split it, so a photo's labels can be found from its post. A
- * negation from the labeler deletes the row. Expired labels stay until the
- * next one replaces them, but don't count.
+ * negation is kept as a row with `neg` set, so an older label arriving
+ * later (a replay or a lookup) can't bring it back: a row only changes for
+ * a label with a newer `cts`. Expired and negated labels don't count.
  */
 export const moderationLabel = pgTable(
   "moderation_label",
@@ -471,6 +478,7 @@ export const moderationLabel = pgTable(
     src: text("src").notNull(),
     uri: text("uri").notNull(),
     val: text("val").notNull(),
+    neg: boolean("neg").notNull().default(false),
     subjectDid: text("subject_did").notNull(),
     collection: text("collection"),
     rkey: text("rkey"),
@@ -504,7 +512,7 @@ export const hiddenMember = pgView("hidden_member", { did: text("did").notNull()
   SELECT did FROM banned_member
   UNION
   SELECT l.subject_did FROM moderation_label l
-  WHERE l.collection IS NULL AND l.val IN (${valueList(HIDE_VALUES)})
+  WHERE l.collection IS NULL AND NOT l.neg AND l.val IN (${valueList(HIDE_VALUES)})
     AND (l.exp IS NULL OR l.exp > now())
     AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
   UNION
@@ -525,7 +533,7 @@ export const flaggedPhoto = pgView("flagged_photo", {
   JOIN (
     SELECT l.subject_did, l.collection, l.rkey, l.val IN (${valueList(HIDE_VALUES)}) AS hide
     FROM moderation_label l
-    WHERE (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN (${valueList(IGNORED_VALUES)})
+    WHERE NOT l.neg AND (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN (${valueList(IGNORED_VALUES)})
       AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
     UNION ALL
     SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true

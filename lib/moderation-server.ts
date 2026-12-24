@@ -1,14 +1,19 @@
 import "server-only";
 import { decodeFirst } from "cborg";
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { cache } from "react";
+import { forgetBlobAccess } from "@/lib/blob-proxy-server";
+import { invalidateAccountImages, invalidateImage } from "@/lib/cdn-cache-server";
 import { getDb } from "@/lib/db";
 import { appState, member, moderationLabel, moderationOverride, photoIndex } from "@/lib/db/schema";
 import {
   type ActiveLabel,
   BSKY_MODERATION_DID,
   BSKY_MODERATION_URL,
+  actionForValue,
   type Label,
+  labelSubject,
+  type LabelFrame,
   type Moderation,
   moderationFor,
   type OverrideAction,
@@ -16,123 +21,134 @@ import {
   parseLabelFrame,
   type RawLabel,
 } from "@/lib/moderation";
+import { PHOTO_COLLECTION } from "@/lib/photo-record";
 import { log } from "@/lib/log";
 
 const CURSOR_KEY = "label_cursor";
-/** How long one catch-up may read the label stream. */
-const CATCH_UP_MS = 20_000;
+/** How long one run may read the label stream. */
+const STREAM_MS = 20_000;
 /** Stop when the stream has been quiet this long: it has sent what it had. */
 const IDLE_MS = 3_000;
-/** Subjects per queryLabels request when backfilling. */
+/** How long one run may spend looking up members' existing labels. */
+const LOOKUP_MS = 40_000;
+/** Subjects per queryLabels request. */
 const QUERY_BATCH = 25;
+/** The newest label read being older than this means the stream is behind. */
+export const MAX_LABEL_LAG_MS = 15 * 60_000;
 
 const decode = (data: Uint8Array) => decodeFirst(data) as [unknown, Uint8Array];
 
 /**
- * Saves labels that are about foto-log members: a negation deletes the
- * label, anything else adds or replaces it. Labels about anyone else are
- * dropped. Returns how many were saved or deleted.
+ * Saves labels about foto-log members (checked per call, so members who
+ * joined during a run count): each one adds, replaces or negates the row
+ * for its src, subject and value, but only if it's at least as new as what's
+ * stored. Labels about anyone else are dropped. Returns how many were saved.
  */
-export async function applyLabels(labels: Label[], members?: Set<string>): Promise<number> {
+export async function applyLabels(labels: Label[]): Promise<number> {
   if (labels.length === 0) return 0;
   const db = await getDb();
-  const known =
-    members ??
-    new Set(
-      (
-        await db
-          .select({ did: member.did })
-          .from(member)
-          .where(inArray(member.did, [...new Set(labels.map((l) => l.subjectDid))]))
-      ).map((m) => m.did),
-    );
+  const dids = [...new Set(labels.map((l) => l.subjectDid))];
+  const known = new Set(
+    (await db.select({ did: member.did }).from(member).where(inArray(member.did, dids))).map((m) => m.did),
+  );
   let applied = 0;
   for (const l of labels) {
     if (!known.has(l.subjectDid)) continue;
-    const key = and(eq(moderationLabel.src, l.src), eq(moderationLabel.uri, l.uri), eq(moderationLabel.val, l.val));
-    if (l.neg) {
-      await db.delete(moderationLabel).where(key);
-    } else {
-      const values = {
+    const receivedAt = new Date();
+    const changed = await db
+      .insert(moderationLabel)
+      .values({
         src: l.src,
         uri: l.uri,
         val: l.val,
+        neg: l.neg,
         subjectDid: l.subjectDid,
         collection: l.collection,
         rkey: l.rkey,
         cts: l.cts,
         exp: l.exp,
-        receivedAt: new Date(),
-      };
-      // An older label (a replay) doesn't replace a newer one.
-      await db
-        .insert(moderationLabel)
-        .values(values)
-        .onConflictDoUpdate({
-          target: [moderationLabel.src, moderationLabel.uri, moderationLabel.val],
-          set: { cts: values.cts, exp: values.exp, receivedAt: values.receivedAt },
-          setWhere: sql`${moderationLabel.cts} <= ${values.cts}`,
-        });
-    }
+        receivedAt,
+      })
+      .onConflictDoUpdate({
+        target: [moderationLabel.src, moderationLabel.uri, moderationLabel.val],
+        set: { neg: l.neg, cts: l.cts, exp: l.exp, receivedAt },
+        // An older label (a replay, or a lookup racing the stream) doesn't replace a newer one.
+        setWhere: sql`${moderationLabel.cts} <= ${l.cts}`,
+      })
+      .returning({ uri: moderationLabel.uri });
+    if (changed.length > 0 && !l.neg && actionForValue(l.val) === "hide") await dropCachedImages(l.uri);
     applied++;
   }
   return applied;
 }
 
-async function readCursor(): Promise<number | null> {
+/**
+ * After `subject` (an account, or a photo's post or record) is removed:
+ * drops its images from this instance's proxy answers and from the CDN,
+ * where proxied images are cached for a year.
+ */
+export async function dropCachedImages(subject: string): Promise<void> {
+  const parsed = labelSubject(subject);
+  if (!parsed) return;
+  if (!parsed.collection) {
+    forgetBlobAccess(parsed.did);
+    await invalidateAccountImages(parsed.did);
+    return;
+  }
   const db = await getDb();
-  const [row] = await db.select().from(appState).where(eq(appState.key, CURSOR_KEY)).limit(1);
-  const n = row ? Number(row.value) : NaN;
-  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  const column = parsed.collection === PHOTO_COLLECTION ? photoIndex.rkey : photoIndex.postRkey;
+  const photos = await db
+    .select({ imageCid: photoIndex.imageCid })
+    .from(photoIndex)
+    .where(and(eq(photoIndex.did, parsed.did), eq(column, parsed.rkey ?? "")));
+  for (const p of photos) await invalidateImage(parsed.did, p.imageCid);
 }
 
-async function writeCursor(seq: number): Promise<void> {
+async function readState(key: string): Promise<string | null> {
   const db = await getDb();
-  const value = String(seq);
+  const [row] = await db.select().from(appState).where(eq(appState.key, key)).limit(1);
+  return row?.value ?? null;
+}
+
+async function writeState(key: string, value: string): Promise<void> {
+  const db = await getDb();
   await db
     .insert(appState)
-    .values({ key: CURSOR_KEY, value })
+    .values({ key, value })
     .onConflictDoUpdate({ target: appState.key, set: { value, updatedAt: new Date() } });
 }
 
-export type LabelCatchUp = {
+export type StreamRead = {
   frames: number;
   applied: number;
   cursor: number | null;
   stoppedBy: "quiet" | "time" | "error";
-  /** True when this was the first run, which backfilled labels for every member instead of replaying the stream. */
-  backfilled: boolean;
+  /** The stream said the saved cursor was older than what it keeps. */
+  outdated: boolean;
+  /** When the newest label read was made, to tell how far behind the stream is. */
+  newest: Date | null;
 };
 
 /**
- * Reads Bluesky's moderation labels since the saved cursor and saves those
- * about members, then saves the new cursor. The first run has no cursor:
- * it looks up existing labels for every member and their photos with
- * queryLabels, then starts the stream from now. Labels are applied in
- * order, and the cursor only moves past labels that were saved.
+ * Reads the label stream from `cursor` (or from now, without one) and
+ * applies each frame in order. Stops at the first frame it can't decode or
+ * save, so the cursor never moves past a lost frame.
  */
-export async function catchUpLabels(): Promise<LabelCatchUp> {
-  const saved = await readCursor();
-  const db = await getDb();
-  const members = new Set((await db.select({ did: member.did }).from(member)).map((m) => m.did));
-  let applied = 0;
-  let backfilled = false;
-  if (saved === null) {
-    applied += await backfillLabels([...members]);
-    backfilled = true;
-  }
+async function readStream(cursor: number | null): Promise<StreamRead> {
   const url = new URL("/xrpc/com.atproto.label.subscribeLabels", BSKY_MODERATION_URL.replace(/^http/, "ws"));
-  if (saved !== null) url.searchParams.set("cursor", String(saved));
-
+  if (cursor !== null) url.searchParams.set("cursor", String(cursor));
   let frames = 0;
-  let cursor = saved;
+  let applied = 0;
+  let last = cursor;
+  let outdated = false;
+  let newest: Date | null = null;
   let queue = Promise.resolve();
   let failed = false;
-  const stoppedBy = await new Promise<LabelCatchUp["stoppedBy"]>((resolve) => {
+  const stoppedBy = await new Promise<StreamRead["stoppedBy"]>((resolve) => {
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     let idle: ReturnType<typeof setTimeout> | undefined;
-    const finish = (why: LabelCatchUp["stoppedBy"]) => {
+    const finish = (why: StreamRead["stoppedBy"]) => {
       clearTimeout(idle);
       clearTimeout(deadline);
       ws.onmessage = ws.onerror = ws.onclose = null;
@@ -143,7 +159,7 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
       }
       resolve(why);
     };
-    const deadline = setTimeout(() => finish("time"), CATCH_UP_MS);
+    const deadline = setTimeout(() => finish("time"), STREAM_MS);
     const resetIdle = () => {
       clearTimeout(idle);
       idle = setTimeout(() => finish("quiet"), IDLE_MS);
@@ -151,11 +167,13 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
     resetIdle();
     ws.onmessage = (event) => {
       resetIdle();
-      let frame;
+      let frame: LabelFrame;
       try {
         frame = parseLabelFrame(new Uint8Array(event.data as ArrayBuffer), decode);
       } catch (err) {
-        log.warn("Couldn't decode a label frame", { err });
+        log.warn("Couldn't decode a label frame; the next run retries from the last saved one", { cursor: last, err });
+        failed = true;
+        finish("error");
         return;
       }
       if (frame.kind === "error") {
@@ -164,7 +182,7 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
         return;
       }
       if (frame.kind === "info") {
-        // OutdatedCursor: the stream restarts from its oldest label, which is fine.
+        if (frame.name === "OutdatedCursor") outdated = true;
         log.info("The label stream sent a notice", { name: frame.name, message: frame.message });
         return;
       }
@@ -172,11 +190,12 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
       frames++;
       const { seq } = frame;
       const labels = frame.labels.map((l) => parseLabel(l)).filter((l): l is Label => l !== null);
+      for (const l of labels) if (!newest || l.cts > newest) newest = l.cts;
       queue = queue.then(async () => {
         if (failed) return;
         try {
-          applied += await applyLabels(labels, members);
-          cursor = seq;
+          applied += await applyLabels(labels);
+          last = seq;
         } catch (err) {
           failed = true;
           log.error("Couldn't save moderation labels", { seq, err });
@@ -187,36 +206,100 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
     ws.onclose = () => finish("error");
   });
   await queue;
-  if (cursor !== null && cursor !== saved) await writeCursor(cursor);
-  // A first run that got no frame leaves the cursor unset, so the next run backfills again.
-  return { frames, applied, cursor, stoppedBy: failed ? "error" : stoppedBy, backfilled };
+  return { frames, applied, cursor: last, stoppedBy: failed ? "error" : stoppedBy, outdated, newest };
 }
 
-/** The subjects to look up for some members: each account and each indexed photo's post. */
-async function subjectsFor(dids: string[]): Promise<string[]> {
-  if (dids.length === 0) return [];
+export type LabelCatchUp = StreamRead & {
+  /** Members whose existing labels were looked up this run. */
+  looked: number;
+  /** Members still waiting for that lookup. */
+  pending: number;
+};
+
+/**
+ * One run of label syncing, in the index tick. First the stream, from the
+ * saved cursor (or from now, the first time), saving the new cursor. Then,
+ * once there is a cursor, existing labels for members not checked yet (new
+ * members, or everyone after the stream lost history), within a time
+ * budget, each member saved as checked when done. Lookups come after the
+ * stream has started, and labels only replace older ones, so a label
+ * changed during a lookup is right either way.
+ */
+export async function catchUpLabels(): Promise<LabelCatchUp> {
+  const savedRaw = await readState(CURSOR_KEY);
+  const saved = savedRaw !== null && /^\d+$/.test(savedRaw) ? Number(savedRaw) : null;
+  const read = await readStream(saved);
+  if (read.cursor !== null && read.cursor !== saved) await writeState(CURSOR_KEY, String(read.cursor));
   const db = await getDb();
-  const posts = await db
-    .select({ did: photoIndex.did, postRkey: photoIndex.postRkey })
+  if (read.outdated) {
+    // Part of the history since the cursor is gone: look everyone up again.
+    await db.update(member).set({ labelsCheckedAt: null });
+  }
+  let looked = 0;
+  if (read.cursor !== null) looked = await lookUpPending(Date.now() + LOOKUP_MS);
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(member)
+    .where(and(isNull(member.labelsCheckedAt), isNotNull(member.backfilledAt)));
+  return { ...read, looked, pending: n };
+}
+
+/** Members whose photos are indexed but whose existing labels haven't been looked up, until `deadline`. */
+async function lookUpPending(deadline: number): Promise<number> {
+  const db = await getDb();
+  let looked = 0;
+  while (Date.now() < deadline) {
+    const batch = await db
+      .select({ did: member.did })
+      .from(member)
+      .where(and(isNull(member.labelsCheckedAt), isNotNull(member.backfilledAt)))
+      .orderBy(member.did)
+      .limit(10);
+    if (batch.length === 0) break;
+    for (const { did } of batch) {
+      if (Date.now() >= deadline) break;
+      try {
+        await lookUpLabels(did);
+        await db.update(member).set({ labelsCheckedAt: new Date() }).where(eq(member.did, did));
+        looked++;
+      } catch (err) {
+        // Left unchecked; the next run tries again.
+        log.warn("Couldn't look up a member's moderation labels", { did, err });
+        return looked;
+      }
+    }
+  }
+  return looked;
+}
+
+/** A member's label subjects: their account, and each indexed photo's record and Bluesky post. */
+async function subjectsFor(did: string): Promise<string[]> {
+  const db = await getDb();
+  const photos = await db
+    .select({ rkey: photoIndex.rkey, postRkey: photoIndex.postRkey })
     .from(photoIndex)
-    .where(inArray(photoIndex.did, dids));
+    .where(eq(photoIndex.did, did));
   return [
-    ...dids,
-    ...posts.filter((p) => p.postRkey).map((p) => `at://${p.did}/app.bsky.feed.post/${p.postRkey}`),
+    did,
+    ...photos.map((p) => `at://${did}/${PHOTO_COLLECTION}/${p.rkey}`),
+    ...photos.filter((p) => p.postRkey).map((p) => `at://${did}/app.bsky.feed.post/${p.postRkey}`),
   ];
 }
 
 /**
- * Looks up current labels on some members' accounts and photo posts with
- * queryLabels (exact subjects: Bluesky's labeler doesn't take wildcards),
- * and saves them. For a first run, and for a member's first sign-in.
+ * Looks up the current labels on a member's account and photos with
+ * queryLabels (exact subjects: Bluesky's labeler doesn't take wildcards)
+ * and saves them. Labels saved before the lookup that it no longer returns
+ * are negated, so this also catches up on removals the stream missed.
  */
-export async function backfillLabels(dids: string[]): Promise<number> {
-  const subjects = await subjectsFor(dids);
-  const members = new Set(dids);
+export async function lookUpLabels(did: string): Promise<number> {
+  const subjects = await subjectsFor(did);
+  const db = await getDb();
+  const [{ start }] = (await db.execute<{ start: string | Date }>(sql`SELECT now() AS start`)).rows;
   let applied = 0;
   for (let i = 0; i < subjects.length; i += QUERY_BATCH) {
     const batch = subjects.slice(i, i + QUERY_BATCH);
+    const current = new Set<string>();
     let cursor: string | undefined;
     do {
       const url = new URL("/xrpc/com.atproto.label.queryLabels", BSKY_MODERATION_URL);
@@ -228,25 +311,44 @@ export async function backfillLabels(dids: string[]): Promise<number> {
       if (!res.ok) throw new Error(`queryLabels answered ${res.status}`);
       const body = (await res.json()) as { labels?: RawLabel[]; cursor?: string };
       const labels = (body.labels ?? []).map((l) => parseLabel(l)).filter((l): l is Label => l !== null);
-      applied += await applyLabels(labels, members);
+      for (const l of labels) if (!l.neg) current.add(`${l.uri}\n${l.val}`);
+      applied += await applyLabels(labels);
       cursor = body.cursor && body.labels?.length ? body.cursor : undefined;
     } while (cursor);
+    // Saved before this lookup and not returned by it: no longer active.
+    const stale = await db
+      .select({ uri: moderationLabel.uri, val: moderationLabel.val })
+      .from(moderationLabel)
+      .where(
+        and(
+          eq(moderationLabel.src, BSKY_MODERATION_DID),
+          inArray(moderationLabel.uri, batch),
+          eq(moderationLabel.neg, false),
+          lt(moderationLabel.receivedAt, new Date(start)),
+        ),
+      );
+    for (const s of stale) {
+      if (current.has(`${s.uri}\n${s.val}`)) continue;
+      await db
+        .update(moderationLabel)
+        .set({ neg: true, receivedAt: new Date() })
+        .where(
+          and(
+            eq(moderationLabel.src, BSKY_MODERATION_DID),
+            eq(moderationLabel.uri, s.uri),
+            eq(moderationLabel.val, s.val),
+            lt(moderationLabel.receivedAt, new Date(start)),
+          ),
+        );
+      applied++;
+    }
   }
   return applied;
 }
 
-/** Backfills one member's labels after they first sign in; failures are logged, and the stream covers new ones. */
-export async function backfillMemberLabels(did: string): Promise<void> {
-  try {
-    await backfillLabels([did]);
-  } catch (err) {
-    log.warn("Couldn't look up a member's moderation labels", { did, err });
-  }
-}
-
 type Subject = { did: string; postUri?: string | null; recordUri?: string | null };
 
-/** The active labels and overrides on these subjects' accounts and records. */
+/** The active labels and overrides on these subjects. */
 async function labelsAndOverrides(subjects: string[]) {
   const db = await getDb();
   const [labels, overrides] = await Promise.all([
@@ -256,6 +358,7 @@ async function labelsAndOverrides(subjects: string[]) {
       .where(
         and(
           inArray(moderationLabel.uri, subjects),
+          eq(moderationLabel.neg, false),
           or(isNull(moderationLabel.exp), sql`${moderationLabel.exp} > now()`),
         ),
       ),
@@ -275,7 +378,7 @@ function pick(labels: ActiveLabel[], overrides: Map<string, OverrideAction>, uri
   );
 }
 
-/** What to do with an account's whole fotolog. Cached per request. */
+/** What to do with an account's whole fotolog. Cached per request; throws if it can't be checked. */
 export const accountModeration = cache(async (did: string): Promise<Moderation> => {
   const { labels, overrides } = await labelsAndOverrides([did]);
   const m = pick(labels, overrides, [did]);
@@ -284,8 +387,9 @@ export const accountModeration = cache(async (did: string): Promise<Moderation> 
 });
 
 /**
- * What to do with each photo, keyed by `postUri ?? recordUri`, given its
- * post's labels, its record's labels and its account's.
+ * What to do with each photo, keyed by `recordUri ?? postUri`, given its
+ * post's labels, its record's labels and its account's. Throws if it can't
+ * be checked, so a page never shows a photo whose labels it couldn't read.
  */
 export async function photosModeration(subjects: Subject[]): Promise<Map<string, Moderation>> {
   const out = new Map<string, Moderation>();
@@ -304,12 +408,22 @@ export async function photosModeration(subjects: Subject[]): Promise<Map<string,
   return out;
 }
 
-/** What to do with each guestbook entry, by its post URI, from foto-log's saved labels and overrides. */
-export async function entriesModeration(entries: { uri: string; did: string }[]): Promise<Map<string, Moderation>> {
+/**
+ * What to do with each guestbook entry, by its post URI: the labels the
+ * AppView sent with it (`appViewLabels`), plus foto-log's saved labels on
+ * the entry and its author, with admin overrides applied to all of them.
+ * Throws if it can't be checked.
+ */
+export async function entriesModeration(
+  entries: { uri: string; did: string; appViewLabels?: string[] }[],
+): Promise<Map<string, Moderation>> {
   const out = new Map<string, Moderation>();
   if (entries.length === 0) return out;
   const { labels, overrides } = await labelsAndOverrides([...new Set(entries.flatMap((e) => [e.uri, e.did]))]);
-  for (const e of entries) out.set(e.uri, pick(labels, overrides, [e.uri, e.did]));
+  for (const e of entries) {
+    const fromAppView = (e.appViewLabels ?? []).map((val) => ({ uri: e.uri, val }));
+    out.set(e.uri, pick([...labels, ...fromAppView], overrides, [e.uri, e.did]));
+  }
   return out;
 }
 
@@ -321,6 +435,7 @@ export async function setOverride(subject: string, action: OverrideAction, by: s
     .values({ subject, action, by, note, at: new Date() })
     .onConflictDoUpdate({ target: moderationOverride.subject, set: { action, by, note, at: new Date() } });
   log.info("Moderation override set", { subject, action, by });
+  if (action === "hide") await dropCachedImages(subject);
 }
 
 export async function clearOverride(subject: string, by: string) {
@@ -341,27 +456,25 @@ export type ModeratedSubject = {
   override: { action: OverrideAction; by: string; byHandle: string | null; note: string | null; at: Date } | null;
 };
 
-/** Every labeled or overridden subject, newest first, for /admin/moderation. */
-export async function moderatedSubjects(limit = 500): Promise<ModeratedSubject[]> {
+export const MODERATION_PAGE_SIZE = 100;
+
+/**
+ * One page of labeled or overridden subjects, newest first, for
+ * /admin/moderation, and how many there are. With `search`, only subjects
+ * whose URI, DID or handle contains it.
+ */
+export async function moderatedSubjects(
+  page = 1,
+  search = "",
+): Promise<{ subjects: ModeratedSubject[]; total: number }> {
   const db = await getDb();
-  const { rows } = await db.execute<{
-    subject: string;
-    did: string;
-    handle: string | null;
-    photo_rkey: string | null;
-    vals: string[] | null;
-    newest: string | Date | null;
-    o_action: string | null;
-    o_by: string | null;
-    o_by_handle: string | null;
-    o_note: string | null;
-    o_at: string | Date | null;
-  }>(sql`
+  const like = `%${search.trim().replace(/^@/, "").replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const subjectsSql = sql`
     WITH labeled AS (
       SELECT uri AS subject, subject_did AS did, collection, rkey,
         array_agg(val ORDER BY val) AS vals, max(cts) AS newest
       FROM ${moderationLabel}
-      WHERE exp IS NULL OR exp > now()
+      WHERE NOT neg AND (exp IS NULL OR exp > now())
       GROUP BY uri, subject_did, collection, rkey
     ), subjects AS (
       SELECT subject, did, collection, rkey, vals, newest FROM labeled
@@ -371,38 +484,58 @@ export async function moderatedSubjects(limit = 500): Promise<ModeratedSubject[]
         NULLIF(split_part(o.subject, '/', 4), ''), NULLIF(split_part(o.subject, '/', 5), ''), NULL, NULL
       FROM ${moderationOverride} o
       WHERE NOT EXISTS (SELECT 1 FROM labeled l WHERE l.subject = o.subject)
-    )
-    SELECT s.subject, s.did, m.handle,
-      CASE WHEN s.collection = 'com.foto-log.photo' THEN s.rkey
-           WHEN s.collection = 'app.bsky.feed.post' THEN (
-             SELECT p.rkey FROM ${photoIndex} p WHERE p.did = s.did AND p.post_rkey = s.rkey LIMIT 1)
-      END AS photo_rkey,
-      s.vals, s.newest,
-      o.action AS o_action, o.by AS o_by, bm.handle AS o_by_handle, o.note AS o_note, o.at AS o_at
-    FROM subjects s
-    LEFT JOIN ${member} m ON m.did = s.did
-    LEFT JOIN ${moderationOverride} o ON o.subject = s.subject
-    LEFT JOIN ${member} bm ON bm.did = o.by
-    ORDER BY GREATEST(s.newest, o.at) DESC NULLS LAST
-    LIMIT ${limit}`);
-  return rows.map((r) => ({
-    subject: r.subject,
-    did: r.did,
-    handle: r.handle,
-    photoRkey: r.photo_rkey,
-    values: r.vals ?? [],
-    newest: r.newest ? new Date(r.newest) : null,
-    override:
-      r.o_action && r.o_by && r.o_at
-        ? { action: r.o_action as OverrideAction, by: r.o_by, byHandle: r.o_by_handle, note: r.o_note, at: new Date(r.o_at) }
-        : null,
-  }));
+    ), found AS (
+      SELECT s.*, m.handle FROM subjects s
+      LEFT JOIN ${member} m ON m.did = s.did
+      WHERE ${search.trim() ? sql`(s.subject ILIKE ${like} OR m.handle ILIKE ${like})` : sql`TRUE`}
+    )`;
+  const [{ rows }, { rows: totals }] = await Promise.all([
+    db.execute<{
+      subject: string;
+      did: string;
+      handle: string | null;
+      photo_rkey: string | null;
+      vals: string[] | null;
+      newest: string | Date | null;
+      o_action: string | null;
+      o_by: string | null;
+      o_by_handle: string | null;
+      o_note: string | null;
+      o_at: string | Date | null;
+    }>(sql`${subjectsSql}
+      SELECT s.subject, s.did, s.handle,
+        CASE WHEN s.collection = ${PHOTO_COLLECTION} THEN s.rkey
+             WHEN s.collection = 'app.bsky.feed.post' THEN (
+               SELECT p.rkey FROM ${photoIndex} p WHERE p.did = s.did AND p.post_rkey = s.rkey LIMIT 1)
+        END AS photo_rkey,
+        s.vals, s.newest,
+        o.action AS o_action, o.by AS o_by, bm.handle AS o_by_handle, o.note AS o_note, o.at AS o_at
+      FROM found s
+      LEFT JOIN ${moderationOverride} o ON o.subject = s.subject
+      LEFT JOIN ${member} bm ON bm.did = o.by
+      ORDER BY GREATEST(s.newest, o.at) DESC NULLS LAST, s.subject
+      LIMIT ${MODERATION_PAGE_SIZE} OFFSET ${(page - 1) * MODERATION_PAGE_SIZE}`),
+    db.execute<{ n: number }>(sql`${subjectsSql} SELECT count(*)::int AS n FROM found`),
+  ]);
+  return {
+    total: totals[0]?.n ?? 0,
+    subjects: rows.map((r) => ({
+      subject: r.subject,
+      did: r.did,
+      handle: r.handle,
+      photoRkey: r.photo_rkey,
+      values: r.vals ?? [],
+      newest: r.newest ? new Date(r.newest) : null,
+      override:
+        r.o_action && r.o_by && r.o_at
+          ? {
+              action: r.o_action as OverrideAction,
+              by: r.o_by,
+              byHandle: r.o_by_handle,
+              note: r.o_note,
+              at: new Date(r.o_at),
+            }
+          : null,
+    })),
+  };
 }
-
-/** How many labels are saved, for the admin page's heading. */
-export async function labelCount(): Promise<number> {
-  const db = await getDb();
-  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(moderationLabel);
-  return row?.n ?? 0;
-}
-

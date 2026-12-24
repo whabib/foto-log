@@ -13,7 +13,7 @@ import { pickShownProfile } from "@/lib/member-profile";
 import { fallbackProfile, shownAvatars } from "@/lib/shown-profile-server";
 import { getMemberSettings } from "@/lib/member-settings-server";
 import { accountModeration, entriesModeration, photosModeration } from "@/lib/moderation-server";
-import { type Moderation, NO_MODERATION } from "@/lib/moderation";
+import { NO_MODERATION } from "@/lib/moderation";
 import { getGroup, isGroupPostBy, memberCount, membership, type Group, type MembershipStatus } from "@/lib/groups-server";
 import { resolveActor } from "@/lib/identity";
 import { isValidDateKey, parsePhotoRecordKey, photoRecordKey } from "@/lib/photo-record";
@@ -89,12 +89,10 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   const guestbook = photo ? await withEntryModeration(await withAuthorNames(await getGuestbook(owner.did, photo.record.post.uri))) : null;
   // Labels on the center photo and the rail's photos (their posts, records and the account).
   const shownPhotos = [...(photo ? [photo] : []), ...rail];
+  // If labels can't be read, the page fails rather than showing a photo that may be removed.
   const moderation = await photosModeration(
     shownPhotos.map((p) => ({ did: owner.did, postUri: p.record.post.uri, recordUri: p.uri })),
-  ).catch((err) => {
-    log.warn("Couldn't load photo moderation", { did: owner.did, err });
-    return new Map<string, Moderation>();
-  });
+  );
   const photoModeration = photo ? (moderation.get(photo.uri) ?? NO_MODERATION) : NO_MODERATION;
   const railModeration = Object.fromEntries(rail.map((p) => [p.rkey, moderation.get(p.uri)?.action ?? "none"]));
   // Why the viewer can't sign an open guestbook, if they can't.
@@ -200,24 +198,21 @@ async function withAuthorNames(guestbook: Guestbook): Promise<Guestbook> {
 }
 
 /**
- * Applies foto-log's saved labels and admin overrides to guestbook entries,
- * on top of the labels the AppView already sent with them: a removed entry
- * is dropped with its replies, and a covered one is marked.
+ * Applies moderation to guestbook entries: the labels the AppView sent with
+ * each one, plus foto-log's saved labels on the entry and its author, with
+ * admin overrides on top. A removed entry is dropped with its replies, and
+ * a covered one is marked. Throws if moderation can't be checked, so the
+ * page doesn't show entries it couldn't check.
  */
 async function withEntryModeration(guestbook: Guestbook): Promise<Guestbook> {
   if (guestbook.entries.length === 0) return guestbook;
-  const all = Array.from(allEntries(guestbook.entries), (e) => ({ uri: e.uri, did: e.author.did }));
-  const moderation = await entriesModeration(all).catch((err) => {
-    log.warn("Couldn't load guestbook moderation", { err });
-    return new Map<string, Moderation>();
-  });
+  const all = Array.from(allEntries(guestbook.entries), (e) => ({ uri: e.uri, did: e.author.did, appViewLabels: e.labels }));
+  const moderation = await entriesModeration(all);
   const apply = (entries: GuestbookEntry[]): GuestbookEntry[] =>
     entries.flatMap((e) => {
-      const m = moderation.get(e.uri);
-      const action = m?.action === "hide" ? "hide" : m?.action === "blur" || e.covered ? "blur" : "none";
+      const action = moderation.get(e.uri)?.action ?? "none";
       if (action === "hide") return [];
       return [{ ...e, covered: action === "blur", replies: apply(e.replies) }];
     });
-  const entries = apply(guestbook.entries);
-  return { ...guestbook, entries };
+  return { ...guestbook, entries: apply(guestbook.entries) };
 }

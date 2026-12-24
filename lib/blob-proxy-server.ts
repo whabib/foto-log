@@ -52,6 +52,23 @@ export async function canServeBlobsOf(did: string): Promise<boolean> {
   return p;
 }
 
+/**
+ * Whether `cid` is the image of a photo of `did`'s that a moderation label
+ * or an admin removed. Not cached: it's one indexed lookup, and only asked
+ * when the CDN misses.
+ */
+export async function isRemovedImage(did: string, cid: string): Promise<boolean> {
+  const pool = await getPool();
+  const { rows } = await pool.query<{ removed: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM photo_index p JOIN flagged_photo f ON f.did = p.did AND f.rkey = p.rkey
+       WHERE p.did = $1 AND p.image_cid = $2 AND f.hide
+     ) AS removed`,
+    [did, cid],
+  );
+  return rows[0]?.removed === true;
+}
+
 /** Drops the cached answer for `did`, after a ban or a deleted foto-log. */
 export function forgetBlobAccess(did: string): void {
   answers.delete(did);

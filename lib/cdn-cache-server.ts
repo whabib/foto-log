@@ -1,0 +1,44 @@
+import "server-only";
+import { GoogleAuth } from "google-auth-library";
+import { log } from "@/lib/log";
+
+/**
+ * Drops cached copies of proxied images from Cloud CDN, for content that
+ * was removed after the CDN cached it (proxied images are cached for a
+ * year). Needs CDN_URL_MAP (the HTTPS load balancer's URL map) and
+ * permission to invalidate it (docs/infra.md, Moderation labels). Without
+ * them, or if the call fails, it logs and returns: the content is already
+ * gone from pages, and a cached image stays reachable only by its URL.
+ */
+let auth: GoogleAuth | null = null;
+
+async function invalidate(path: string): Promise<void> {
+  const urlMap = process.env.CDN_URL_MAP;
+  if (!urlMap) {
+    log.info("CDN cache not invalidated: CDN_URL_MAP isn't set", { path });
+    return;
+  }
+  try {
+    auth ??= new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
+    const project = await auth.getProjectId();
+    const client = await auth.getClient();
+    await client.request({
+      url: `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(project)}/global/urlMaps/${encodeURIComponent(urlMap)}/invalidateCache`,
+      method: "POST",
+      data: { path },
+    });
+    log.info("CDN cache invalidated", { path });
+  } catch (err) {
+    log.warn("Couldn't invalidate the CDN cache", { path, err });
+  }
+}
+
+/** Every proxied image of an account's (a removed fotolog). */
+export function invalidateAccountImages(did: string): Promise<void> {
+  return invalidate(`/api/blob/${encodeURIComponent(did)}/*`);
+}
+
+/** One proxied image and its thumbnail (a removed photo). */
+export function invalidateImage(did: string, cid: string): Promise<void> {
+  return invalidate(`/api/blob/${encodeURIComponent(did)}/${encodeURIComponent(cid)}*`);
+}

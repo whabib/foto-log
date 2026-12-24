@@ -3,8 +3,9 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin-server";
-import { moderatedSubjects, type ModeratedSubject } from "@/lib/moderation-server";
+import { MODERATION_PAGE_SIZE, moderatedSubjects, type ModeratedSubject } from "@/lib/moderation-server";
 import { moderationFor } from "@/lib/moderation";
+import { pageParam } from "@/lib/page-param";
 import { memberPath, photoKeyPath } from "@/lib/photos/urls";
 import OverrideActions from "./OverrideActions";
 
@@ -49,11 +50,16 @@ function effect(s: ModeratedSubject): string {
  * Bluesky's moderators) or an admin override on, with what each does, and
  * buttons to show it anyway, hide it, or go back to following its labels.
  */
-export default async function ModerationPage() {
+export default async function ModerationPage({ searchParams }: PageProps<"/admin/moderation">) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (!(await isAdmin(user.did))) notFound();
-  const subjects = await moderatedSubjects();
+  const { page: pageValue, q } = await searchParams;
+  const page = pageParam(pageValue);
+  const search = typeof q === "string" ? q.slice(0, 300) : "";
+  const { subjects, total } = await moderatedSubjects(page, search);
+  const pages = Math.max(1, Math.ceil(total / MODERATION_PAGE_SIZE));
+  const pageHref = (n: number) => `/admin/moderation?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(n) })}`;
 
   return (
     <main className="admin-page">
@@ -66,8 +72,19 @@ export default async function ModerationPage() {
         (!hide, !takedown) take content off foto-log; other labels cover a photo until the viewer chooses to see it, and
         keep it off the home page. Show anyway ignores a subject&apos;s labels; Hide removes it without one.
       </p>
+      <form className="admin-search" action="/admin/moderation" method="get" role="search">
+        <label htmlFor="moderation-q">Find a handle, DID or post</label>{" "}
+        <input id="moderation-q" name="q" type="search" defaultValue={search} placeholder="@name.bsky.social or at://…" />{" "}
+        <button type="submit">Search</button>
+        {search && (
+          <>
+            {" "}
+            <Link href="/admin/moderation">Clear</Link>
+          </>
+        )}
+      </form>
       {subjects.length === 0 ? (
-        <p className="muted">Nothing is labeled.</p>
+        <p className="muted">{search ? "Nothing labeled matches that." : "Nothing is labeled."}</p>
       ) : (
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -118,6 +135,15 @@ export default async function ModerationPage() {
             </tbody>
           </table>
         </div>
+      )}
+      {pages > 1 && (
+        <nav className="admin-pages" aria-label="Pages">
+          {page > 1 ? <Link href={pageHref(page - 1)}>Newer</Link> : <span />}
+          <span className="muted">
+            Page {page} of {pages} ({total.toLocaleString("en-US")})
+          </span>
+          {page < pages ? <Link href={pageHref(page + 1)}>Older</Link> : <span />}
+        </nav>
       )}
     </main>
   );

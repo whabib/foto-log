@@ -1,6 +1,6 @@
 import "server-only";
 import { bytesMatchCid, MAX_BLOB_BYTES, parseBlobParams, sniffImageType } from "@/lib/blob-proxy";
-import { canServeBlobsOf } from "@/lib/blob-proxy-server";
+import { canServeBlobsOf, isRemovedImage } from "@/lib/blob-proxy-server";
 import { resolveActor } from "@/lib/identity";
 import { log } from "@/lib/log";
 import { fetchFromRepo } from "@/lib/repo-fetch";
@@ -40,6 +40,7 @@ export async function serveBlob(params: { did: string; cid: string }, opts: { th
 
   try {
     if (!(await canServeBlobsOf(did))) return refuse(404, "not_member");
+    if (await isRemovedImage(did, cidText)) return refuse(404, "removed");
     if (!opts.thumb) return await fetchAndServe();
     // A thumbnail holds a slot from the download on, so a burst can't buffer
     // many blobs or reach PDSes past the limit; turned away, the page falls back.

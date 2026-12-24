@@ -1,0 +1,20 @@
+{
+  "displayName": "foto-log moderation labels are failing",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Reading Bluesky's moderation labels failed or fell behind",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"foto-log-web\" AND severity>=ERROR AND (jsonPayload.message=\"Moderation labels: catch-up failed\" OR jsonPayload.message=\"Moderation labels: the stream is behind\")"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": { "period": "3600s" },
+    "autoClose": "1800s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "An index run couldn't read Bluesky's moderation label stream (mod.bsky.app subscribeLabels), couldn't save labels, or read labels more than 15 minutes old. While this lasts, new takedowns and labels don't reach foto-log. The photo index keeps running. The log entry's `labels` field shows why the read stopped and the cursor. At most one email an hour. See docs/infra.md, Moderation labels."
+  }
+}

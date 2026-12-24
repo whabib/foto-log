@@ -2,6 +2,7 @@ CREATE TABLE "moderation_label" (
 	"src" text NOT NULL,
 	"uri" text NOT NULL,
 	"val" text NOT NULL,
+	"neg" boolean DEFAULT false NOT NULL,
 	"subject_did" text NOT NULL,
 	"collection" text,
 	"rkey" text,
@@ -19,6 +20,7 @@ CREATE TABLE "moderation_override" (
 	"at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+ALTER TABLE "member" ADD COLUMN "labels_checked_at" timestamp with time zone;--> statement-breakpoint
 CREATE INDEX "moderation_label_subject_idx" ON "moderation_label" USING btree ("subject_did","rkey");--> statement-breakpoint
 CREATE VIEW "public"."flagged_photo" AS (
   SELECT p.did, p.rkey, bool_or(f.hide) AS hide
@@ -26,7 +28,7 @@ CREATE VIEW "public"."flagged_photo" AS (
   JOIN (
     SELECT l.subject_did, l.collection, l.rkey, l.val IN ('!hide', '!takedown', '!suspend') AS hide
     FROM moderation_label l
-    WHERE (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')
+    WHERE NOT l.neg AND (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN ('!no-promote', '!no-unauthenticated', 'impersonation', 'rumor')
       AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
     UNION ALL
     SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), true
@@ -41,7 +43,7 @@ CREATE VIEW "public"."hidden_member" AS (
   SELECT did FROM banned_member
   UNION
   SELECT l.subject_did FROM moderation_label l
-  WHERE l.collection IS NULL AND l.val IN ('!hide', '!takedown', '!suspend')
+  WHERE l.collection IS NULL AND NOT l.neg AND l.val IN ('!hide', '!takedown', '!suspend')
     AND (l.exp IS NULL OR l.exp > now())
     AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
   UNION
