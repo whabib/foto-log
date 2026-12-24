@@ -34,21 +34,39 @@ export function jetstreamBases(override: string | undefined): string[] {
 
 /**
  * Reads the instances in order until one doesn't stall. `read` reads one
- * and says whether it stalled (true: try the next), or returns null to stop
- * without reading (out of time). Returns the last instance read, or null.
+ * (told how many come after it) and says whether it stalled (true: try the
+ * next), or returns null to stop without reading (out of time). Returns the
+ * last instance read, or null.
  */
 export async function readFirstWorking(
   bases: string[],
-  read: (base: string) => Promise<boolean | null>,
+  read: (base: string, instancesAfter: number) => Promise<boolean | null>,
 ): Promise<string | null> {
   let last: string | null = null;
-  for (const base of bases) {
-    const stalled = await read(base);
+  for (const [i, base] of bases.entries()) {
+    const stalled = await read(base, bases.length - 1 - i);
     if (stalled === null) break;
     last = base;
     if (!stalled) break;
   }
   return last;
+}
+
+/**
+ * Time held back for each instance after the one being read, so that a run
+ * of silent stalls (each waiting out the idle timeout) still leaves every
+ * backup a turn within one catch-up. A healthy instance gets past the saved
+ * cursor within a second or two of connecting.
+ */
+export const INSTANCE_RESERVE_MS = 5_000;
+
+/**
+ * How long one instance may read: the time left, less a reserve for each
+ * instance after it, but never less than one reserve (or more than the time
+ * left). Running out of it without getting past the cursor counts as a stall.
+ */
+export function instanceTimeLimit(timeLeftMs: number, instancesAfter: number): number {
+  return Math.min(timeLeftMs, Math.max(INSTANCE_RESERVE_MS, timeLeftMs - instancesAfter * INSTANCE_RESERVE_MS));
 }
 
 export function jetstreamUrl(base: string, cursorUs: number | null): string {

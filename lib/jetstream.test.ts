@@ -4,6 +4,8 @@ import {
   eventTimeUs,
   friendChange,
   identityChange,
+  INSTANCE_RESERVE_MS,
+  instanceTimeLimit,
   jetstreamBases,
   jetstreamUrl,
   photoChange,
@@ -57,6 +59,38 @@ describe("readFirstWorking", () => {
     });
     expect(tried).toEqual(["a"]);
     expect(last).toBe("a");
+  });
+
+  it("leaves every backup a turn when the instances before it stall silently", async () => {
+    // A virtual clock: catchUp's 45-second budget, and its 10-second idle timeout.
+    const budgetMs = 45_000;
+    const idleMs = 10_000;
+    let now = 0;
+    const tried: string[] = [];
+    const last = await readFirstWorking(DEFAULT_JETSTREAM_URLS, async (base, instancesAfter) => {
+      const timeLeft = budgetMs - now;
+      if (timeLeft <= 0) return null;
+      const limit = instanceTimeLimit(timeLeft, instancesAfter);
+      const host = new URL(base).host;
+      tried.push(host);
+      // Every instance but the last connects and then says nothing.
+      if (host !== "jetstream2.fr.hose.cam") {
+        now += Math.min(limit, idleMs);
+        return true;
+      }
+      now += 1_000;
+      return false;
+    });
+    expect(tried).toHaveLength(DEFAULT_JETSTREAM_URLS.length);
+    expect(last).toBe("wss://jetstream2.fr.hose.cam/subscribe");
+    expect(now).toBeLessThanOrEqual(budgetMs);
+  });
+
+  it("gives the first instance most of the time, and never less than one reserve", () => {
+    expect(instanceTimeLimit(45_000, 5)).toBe(20_000);
+    expect(instanceTimeLimit(45_000, 0)).toBe(45_000);
+    expect(instanceTimeLimit(8_000, 3)).toBe(INSTANCE_RESERVE_MS);
+    expect(instanceTimeLimit(3_000, 3)).toBe(3_000);
   });
 
   it("picks up new photos from the community backup when all of Bluesky's are down", async () => {
