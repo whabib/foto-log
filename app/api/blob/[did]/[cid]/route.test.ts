@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const canServeBlobsOf = vi.fn();
 const resolveActor = vi.fn();
 const fetchBlobFromPds = vi.fn();
-const isRemovedImage = vi.fn(async (_did: string, _cid: string) => false);
+const isRemovedImage = vi.fn<(did: string, cid: string) => Promise<boolean>>(async () => false);
 vi.mock("@/lib/blob-proxy-server", () => ({
   canServeBlobsOf: (did: string) => canServeBlobsOf(did),
   isRemovedImage: (did: string, cid: string) => isRemovedImage(did, cid),
