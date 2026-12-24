@@ -6,15 +6,16 @@ vi.mock("@/lib/identity", () => ({ resolveActor: (d: string) => resolveActor(d) 
 vi.mock("@/lib/repo-fetch", () => ({ fetchFromRepo: (a: unknown, u: (p: URL) => URL) => fetchFromRepo(a, u) }));
 
 const { blueskyProfile, profileFromRecord } = await import("./bsky-profile");
+const { thumbnailUrl } = await import("./photos/urls");
 
 const CID = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const avatarBlob = { $type: "blob", ref: { $link: CID }, mimeType: "image/jpeg", size: 1234 };
 
 describe("profileFromRecord", () => {
-  it("gives our thumbnail of the avatar blob and the trimmed description", () => {
+  it("gives a thumbnail of the avatar blob and the trimmed description", () => {
     expect(profileFromRecord("did:plc:abc", { avatar: avatarBlob, description: "  Hi there \n" })).toEqual({
-      avatar: `/api/blob/did%3Aplc%3Aabc/${CID}/thumb`,
+      avatar: thumbnailUrl("did:plc:abc", CID),
       description: "Hi there",
     });
   });
@@ -28,9 +29,7 @@ describe("profileFromRecord", () => {
   });
 
   it("reads legacy { cid, mimeType } blobs too", () => {
-    expect(profileFromRecord("did:plc:abc", { avatar: { cid: CID, mimeType: "image/png" } }).avatar).toBe(
-      `/api/blob/did%3Aplc%3Aabc/${CID}/thumb`,
-    );
+    expect(profileFromRecord("did:plc:abc", { avatar: { cid: CID, mimeType: "image/png" } }).avatar).toBe(thumbnailUrl("did:plc:abc", CID));
   });
 });
 

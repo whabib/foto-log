@@ -4,9 +4,9 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { fallbackImageUrl } from "@/lib/photos/urls";
 
 /**
- * A <div> with one of foto-log's own image copies as its background (a
- * member's wallpaper) that switches, once, to Bluesky's CDN if ours
- * doesn't load. CSS backgrounds have no error event, so the image is also
+ * A <div> with an image built by imageUrl as its background (a member's
+ * wallpaper) that switches, once, to the other copy (see fallbackImageUrl)
+ * if it doesn't load. CSS backgrounds have no error event, so the image is also
  * loaded in a probe <img>, which the browser serves from the same request.
  */
 export default function CdnBackground({

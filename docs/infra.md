@@ -279,7 +279,14 @@ Cloud Run ingress is `internal-and-cloud-load-balancing`, so public internet tra
 
 ### Image proxy
 
-Pages load photos, thumbnails and member page images (title image, wallpaper, profile photos) from foto-log's own copy at `/api/blob/<did>/<cid>` (full size) and `/api/blob/<did>/<cid>/thumb` (thumbnails), so they don't depend on Bluesky's services. If one fails to load, the browser switches to Bluesky's CDN (`cdn.bsky.app`, which serves blobs from any PDS), once per image so a failing fallback can't loop. Until 2026-12-22 it was the other way round, with Bluesky's CDN first (#87). The routes (`app/api/blob/[did]/[cid]/route.ts` and `…/thumb/route.ts`, both `lib/blob-proxy-route.ts`):
+Pages load photos, thumbnails and member page images (title image, wallpaper, profile photos) from one of two copies, and switch to the other, once per image, if the first fails to load (so a failing fallback can't loop):
+
+- **Bluesky's CDN first** (the default): `cdn.bsky.app`, which serves blobs from any PDS, with foto-log's own copy as the fallback. Bluesky's CDN costs foto-log nothing.
+- **foto-log's own copy first** (`IMAGE_SOURCE=foto-log` on the Cloud Run service): `/api/blob/<did>/<cid>` (full size) and `/api/blob/<did>/<cid>/thumb` (thumbnails), with Bluesky's CDN as the fallback, so pages don't depend on Bluesky's services (#87). This moves image traffic onto our Cloud CDN bill: about $0.08/GB to visitors in North America, $0.0075 per 10,000 requests, and $0.01/GB to fill the cache from Cloud Run (prices checked 2026-12-23). A page with a photo and ten thumbnails is roughly 1 MB.
+
+To switch, set or remove the variable: `gcloud run services update foto-log-web --region=us-central1 --project=foto-log-app --update-env-vars=IMAGE_SOURCE=foto-log` (or `--remove-env-vars=IMAGE_SOURCE`). Image URLs are built when a page is rendered, so pages change right away; images already cached by browsers under the other URL aren't affected.
+
+The routes (`app/api/blob/[did]/[cid]/route.ts` and `…/thumb/route.ts`, both `lib/blob-proxy-route.ts`):
 
 - serve only foto-log members (in `member`, `photo_index` or `member_settings`) who aren't banned and haven't deleted their foto-log, so it isn't an open proxy for any ATProto blob (otherwise 404; the page then falls back to Bluesky's CDN, which is how avatars of non-members in Friends lists still show). The check is one query per DID, shared by concurrent requests and reused for a minute (`lib/blob-proxy-server.ts`); a ban or deleted foto-log drops it at once on that instance. Link previews (OpenGraph) for accounts it won't serve use Bluesky's CDN, since crawlers can't fall back;
 - resolve the DID to its PDS and call `com.atproto.sync.getBlob` through the SSRF-protected fetch (no private addresses, 5 MB cap, 15 s timeout). It follows up to two https redirects, each checked the same way, because Bluesky's PDSes answer getBlob with a redirect to their object storage. Before 2026-12-22 redirects were refused, so the proxy failed for every Bluesky-hosted member;

@@ -21,8 +21,8 @@ const CID_RE = /^[a-z0-9]{10,100}$/;
 
 /**
  * The avatar and description in an `app.bsky.actor.profile` record's JSON,
- * each null if missing or malformed. The avatar is given as foto-log's own
- * thumbnail of the blob (Bluesky's CDN is the fallback if we can't serve it).
+ * each null if missing or malformed. The avatar is given as a thumbnail of
+ * the blob (thumbnailUrl: Bluesky's CDN or our own copy, see IMAGE_SOURCE).
  */
 export function profileFromRecord(did: string, value: unknown): BlueskyProfile {
   const v = (value ?? {}) as { avatar?: unknown; description?: unknown };

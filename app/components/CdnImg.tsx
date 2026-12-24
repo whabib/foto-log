@@ -4,13 +4,13 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { fallbackImageUrl } from "@/lib/photos/urls";
 
 /**
- * An <img> for one of foto-log's own image copies (imageUrl, thumbnailUrl)
- * that switches, once, to Bluesky's CDN if ours fails to load. Other URLs
- * render as a plain <img>. Rendered on the server like any <img>; the check after hydration
+ * An <img> for an image built by imageUrl or thumbnailUrl that switches,
+ * once, to the other copy (Bluesky's CDN or ours, see fallbackImageUrl) if
+ * it fails to load. Other URLs render as a plain <img>. Rendered on the server like any <img>; the check after hydration
  * catches images that failed before React was listening.
  */
 export default function CdnImg({ src, onError, ...props }: ComponentProps<"img"> & { src: string }) {
-  // The src whose own copy failed; a new src (another photo) starts from ours again.
+  // The src that failed; a new src (another photo) starts from its first copy again.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const ref = useRef<HTMLImageElement>(null);
   const fallback = fallbackImageUrl(src);
@@ -29,7 +29,7 @@ export default function CdnImg({ src, onError, ...props }: ComponentProps<"img">
       ref={ref}
       src={current}
       onError={(e) => {
-        // Only from our own copy, so a failing fallback can't loop.
+        // Only from the first copy, so a failing fallback can't loop.
         if (current === src) setFailedSrc(src);
         onError?.(e);
       }}
