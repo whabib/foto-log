@@ -9,6 +9,7 @@ export const metadata: Metadata = { title: "Sign in · foto-log" };
 const ERRORS: Record<string, string> = {
   invalid_handle: "We couldn't find that account. Enter your full handle (like yourname.bsky.social or yourname.foto-log.com), or your Fotolog name.",
   resolve_failed: "We couldn't find that account. Check the handle and try again.",
+  rate_limited: "Too many sign-in attempts from your network. Please wait a few minutes and try again.",
   denied: "Sign-in was cancelled.",
   banned: "This account can't sign in to foto-log.",
   failed: "Something went wrong signing you in. Please try again.",

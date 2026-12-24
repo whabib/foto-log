@@ -1,8 +1,8 @@
 "use server";
 
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCurrentUser, hasRoomForAccount } from "@/lib/auth";
+import { clientIp } from "@/lib/client-ip-server";
 import { type SignupInputErrors, signupInputErrors } from "@/lib/signup";
 import { rememberPendingSignup, sendFirstConfirmation } from "@/lib/signup-confirm-server";
 import { allowSignupAttempt, checkSignupHandle, clientKey, createPdsAccount, type HandleCheck } from "@/lib/signup-server";
@@ -14,12 +14,6 @@ export type SignUpState =
 /** Live check of a wanted handle, as it's typed. */
 export async function checkHandle(input: string): Promise<HandleCheck> {
   return checkSignupHandle(String(input));
-}
-
-async function clientIp(): Promise<string> {
-  const h = await headers();
-  // Behind the load balancer, the client's address is the first entry.
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
 }
 
 /**

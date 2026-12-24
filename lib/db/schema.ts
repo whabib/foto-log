@@ -348,6 +348,23 @@ export const signupAttempt = pgTable(
 );
 
 /**
+ * Rate-limited actions (lib/rate-limit-server.ts): one row per sign-in,
+ * upload or guestbook signing. `key` is a keyed hash of who did it (an IP
+ * address or a DID), so no addresses are stored. The index tick deletes
+ * rows older than a day.
+ */
+export const rateLimitHit = pgTable(
+  "rate_limit_hit",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    bucket: text("bucket").notNull(),
+    key: text("key").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("rate_limit_hit_bucket_key_at_idx").on(t.bucket, t.key, t.at), index("rate_limit_hit_at_idx").on(t.at)],
+);
+
+/**
  * Where a member gets notifications (issue #136): one email address and one
  * US mobile number at most. The address is encrypted (lib/crypto.ts, context
  * `notification_channel:<did>:<kind>`); `address_hash` is a keyed hash of it,

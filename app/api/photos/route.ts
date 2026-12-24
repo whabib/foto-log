@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { baseUrl } from "@/lib/config";
 import { PhotoError, postPhoto } from "@/lib/photos/server";
 import { log } from "@/lib/log";
+import { takeRateLimit } from "@/lib/rate-limit-server";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,12 @@ export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) {
     return Response.json({ error: "Please sign in first.", code: "session_expired" }, { status: 401 });
+  }
+  if (!(await takeRateLimit("upload", user.did))) {
+    return Response.json(
+      { error: "You've tried to post a lot of photos in a short time. Please wait a while and try again." },
+      { status: 429 },
+    );
   }
 
   let form: FormData;
