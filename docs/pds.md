@@ -11,11 +11,11 @@ All in project `foto-log-app`.
 | Resource | Name / value |
 |---|---|
 | VM | `foto-log-pds`, zone `us-central1-a`, e2-small (2 shared vCPU, 2 GB), Ubuntu 24.04 LTS (amd64), Shielded VM (secure boot, vTPM, integrity monitoring), deletion protection on, OS Login, network tag `pds` |
-| Boot disk | `foto-log-pds`, 30 GB pd-balanced. `/pds` (SQLite databases, config) lives on it; blobs (images) live in Cloud Storage since 2026-11-30 |
+| Boot disk | `foto-log-pds-r`, 30 GB regional pd-balanced, replicated in `us-central1-a` and `us-central1-b` since 2026-12-25 (see [Regional disk](#regional-disk)). `/pds` (SQLite databases, config) lives on it; blobs (images) live in Cloud Storage since 2026-11-30 |
 | Blobs bucket | `gs://foto-log-pds-blobs` (us-central1): uniform access, public access prevention, versioning, noncurrent versions deleted after 30 days. Mounted at `/pds/blocks` with gcsfuse (see [Images in Cloud Storage](#images-in-cloud-storage)) |
 | Static IP | `foto-log-pds-ip` (regional, us-central1): `35.223.75.163`. IPv4 only: the default subnet isn't dual-stack |
 | Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/storage.objectAdmin` on the Litestream bucket, `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the blobs bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
-| Snapshots | Schedule `foto-log-pds-daily` on the boot disk: daily at 08:00 UTC, kept 7 days, stored in us-central1, kept if the disk is deleted |
+| Snapshots | Schedule `foto-log-pds-daily` on the boot disk (and on the old zonal disk until it's deleted): daily at 08:00 UTC, kept 7 days, stored in us-central1, kept if the disk is deleted |
 | DNS (Route 53) | `pds.foto-log.com` A `35.223.75.163` and `*.foto-log.com` A `35.223.75.163`, TTL 300. `foto-log.com`, `www` and the Resend records have their own records, so the wildcard doesn't affect them |
 | Cloud DNS zone | `foto-log-acme` for `acme.foto-log.com`, public, only for ACME DNS-01 challenges. Route 53 delegates it (NS `ns-cloud-e1..e4.googledomains.com`) and has `_acme-challenge.foto-log.com` CNAME `_acme-challenge.acme.foto-log.com` |
 | Backups bucket | `gs://foto-log-pds-backups` (us-central1): uniform access, public access prevention, versioning, objects and noncurrent versions deleted after 30 days. The VM's service account has only `roles/storage.objectCreator` on it: it can add backups but not read, overwrite or delete them |
@@ -25,7 +25,7 @@ All in project `foto-log-app`.
 | Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): `foto-log-pds-health` failing from 2+ regions, to the "foto-log alerts" channel |
 | Alert policy | "pds.foto-log.com images are failing" (`infra/monitoring/pds-blob-uptime.json`): `foto-log-pds-blob` failing from 2+ regions, same channel |
 
-Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots, backups and Litestream under $1 each, plus egress).
+Approximate cost: about $23/month (e2-small about $12, regional disk $6, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots, backups and Litestream under $1 each, plus egress).
 
 ### Org policy exception
 
@@ -461,24 +461,24 @@ To restore for real, start from the latest nightly backup, then bring the databa
 
 Caddy will get new certificates.
 
+## Regional disk
+
+The boot disk moved from the zonal `foto-log-pds` to the regional `foto-log-pds-r` on 2026-12-25. The PDS was down from 05:27:40 to about 05:31 UTC. A regional disk can be a boot disk, but only made from a snapshot, and it attaches to one VM at a time ([Google's docs](https://docs.cloud.google.com/compute/docs/disks/regional-persistent-disk)). The VM itself stays in `us-central1-a`. Since Litestream, a new VM restored from Cloud Storage is another way back after a zone outage, losing seconds of data; the regional disk is faster and keeps the exact disk, but neither is automatic.
+
+What was done, with an owner account (`P=--project=foto-log-app`), so it can be repeated:
+
+1. On the VM, `sudo systemctl stop pds-blobs-watchdog.timer pds-keys-backup.timer pds litestream`, then `gcloud compute instances stop foto-log-pds --zone=us-central1-a $P`.
+2. `gcloud compute snapshots create foto-log-pds-pre-regional --source-disk=foto-log-pds --source-disk-zone=us-central1-a --storage-location=us-central1 $P` (about 90 seconds).
+3. `gcloud compute disks create foto-log-pds-r --region=us-central1 --replica-zones=us-central1-a,us-central1-b --type=pd-balanced --size=30GB --source-snapshot=foto-log-pds-pre-regional $P`. The snapshot carries the guest OS features, such as UEFI.
+4. `gcloud compute instances detach-disk foto-log-pds --disk=foto-log-pds --zone=us-central1-a $P`, then `gcloud compute instances attach-disk foto-log-pds --disk=foto-log-pds-r --disk-scope=regional --boot --device-name=foto-log-pds --zone=us-central1-a $P`.
+5. `gcloud compute disks add-resource-policies foto-log-pds-r --region=us-central1 --resource-policies=foto-log-pds-daily $P`.
+6. `gcloud compute instances start foto-log-pds --zone=us-central1-a $P`. Every service came back on its own (the timers stopped in step 1 are enabled, so they start at boot). `/xrpc/_health` and a known image returned 200, Litestream logged no errors.
+
+Rollback: the old zonal disk `foto-log-pds` (detached) and the snapshot `foto-log-pds-pre-regional` are kept until 2027-01-01. To go back, stop the VM, swap the disks the other way and start it; data written since the move would have to come from Litestream. After that date, delete both (`gcloud compute disks delete foto-log-pds --zone=us-central1-a`, `gcloud compute snapshots delete foto-log-pds-pre-regional`).
+
+If `us-central1-a` goes down: create a VM in `us-central1-b` with the same name, service account, scopes, network tag and Shielded VM settings, booting from `foto-log-pds-r` (`gcloud compute instances attach-disk … --force-attach` if the old VM still holds it), and move the static IP to it. The org policy exception lists the VM by zone, so add `projects/foto-log-app/zones/us-central1-b/instances/foto-log-pds` first (see [Org policy exception](#org-policy-exception)).
+
 ## Still to do
 
 1. **Terms and privacy.** Set `PDS_TERMS_OF_SERVICE_URL` to `https://foto-log.com/terms` and `PDS_PRIVACY_POLICY_URL` to `https://foto-log.com/privacy` once they're live.
 2. **IPv6.** The default subnet isn't dual-stack.
-3. **Regional disk.** Move the boot disk to a regional pd-balanced disk replicated in `us-central1-a` and `us-central1-b`, so a zone outage doesn't take the data with it. About $3/month more (30 GB at twice the zonal price) and 10 to 15 minutes of downtime. Not done yet: it waits for a time Warren picks. See [Moving to a regional disk](#moving-to-a-regional-disk).
-
-### Moving to a regional disk
-
-A regional disk can be a boot disk, but only made from a snapshot, and it attaches to one VM at a time ([Google's docs](https://docs.cloud.google.com/compute/docs/disks/regional-persistent-disk)). The VM stays in `us-central1-a`. If that zone goes down, the disk is force-attached to a new VM in `us-central1-b` (below). Since Litestream, a new VM restored from Cloud Storage is another way back, losing seconds of data; the regional disk makes that faster and keeps the exact disk, but neither is automatic.
-
-The switch, with an owner account (`P=--project=foto-log-app`):
-
-1. Stop things cleanly so the snapshot is consistent: `sudo systemctl stop pds litestream` on the VM, then `gcloud compute instances stop foto-log-pds --zone=us-central1-a $P`. Downtime starts.
-2. Snapshot the disk: `gcloud compute snapshots create foto-log-pds-pre-regional --source-disk=foto-log-pds --source-disk-zone=us-central1-a --storage-location=us-central1 $P`.
-3. Make the regional disk: `gcloud compute disks create foto-log-pds-r --region=us-central1 --replica-zones=us-central1-a,us-central1-b --type=pd-balanced --size=30GB --source-snapshot=foto-log-pds-pre-regional $P` (the snapshot carries the disk's guest OS features, such as UEFI).
-4. Swap the boot disk: `gcloud compute instances detach-disk foto-log-pds --disk=foto-log-pds --zone=us-central1-a $P`, then `gcloud compute instances attach-disk foto-log-pds --disk=foto-log-pds-r --disk-scope=regional --boot --device-name=foto-log-pds --zone=us-central1-a $P`.
-5. Move the snapshot schedule: `gcloud compute disks add-resource-policies foto-log-pds-r --region=us-central1 --resource-policies=foto-log-pds-daily $P`.
-6. `gcloud compute instances start foto-log-pds --zone=us-central1-a $P`. Check `/xrpc/_health`, a known image, `systemctl status litestream pds-keys-backup.timer`, and that the uptime checks recover. Downtime ends.
-7. Keep the old zonal disk (`foto-log-pds`, now detached) and the snapshot for a week as the rollback (stop the VM, swap the disks back), then delete both. Update [Resources](#resources).
-
-If `us-central1-a` goes down after the move: create a VM in `us-central1-b` with the same name, service account, scopes, network tag and Shielded VM settings, booting from `foto-log-pds-r` (`gcloud compute instances attach-disk … --force-attach` if the old VM still holds it), and move the static IP to it. The org policy exception lists the VM by zone, so add `projects/foto-log-app/zones/us-central1-b/instances/foto-log-pds` first (see [Org policy exception](#org-policy-exception)).
