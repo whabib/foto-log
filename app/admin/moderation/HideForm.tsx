@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { describeHideTarget, parseHideTarget } from "@/lib/hide-target";
 import { hideSubject } from "./actions";
 
 /** Hides an account, photo or post that has no labels yet, so isn't in the list. */
@@ -18,7 +19,9 @@ export default function HideForm() {
         const form = e.currentTarget;
         const data = new FormData(form);
         const subject = String(data.get("subject") ?? "").trim();
-        if (!subject || !window.confirm(`Hide ${subject} from foto-log?`)) return;
+        const target = parseHideTarget(subject);
+        // Anything it can't read goes to the server, which says what the form takes.
+        if (target && !window.confirm(`Hide ${describeHideTarget(target)} from foto-log?`)) return;
         setResult(null);
         start(async () => {
           const r = await hideSubject(subject, String(data.get("note") ?? ""));
@@ -30,8 +33,8 @@ export default function HideForm() {
         });
       }}
     >
-      <label htmlFor="hide-subject">Hide an account or a post that isn&apos;t listed</label>{" "}
-      <input id="hide-subject" name="subject" required maxLength={1000} placeholder="@name.bsky.social, DID or at://…" />{" "}
+      <label htmlFor="hide-subject">Hide a fotolog, photo or post that isn&apos;t listed</label>{" "}
+      <input id="hide-subject" name="subject" required maxLength={1000} placeholder="Paste its link, or @name" />{" "}
       <input name="note" aria-label="A note for other admins (optional)" maxLength={300} placeholder="Note (optional)" />{" "}
       <button type="submit" disabled={pending}>
         Hide
