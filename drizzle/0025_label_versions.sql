@@ -1,0 +1,2 @@
+ALTER TABLE "moderation_label" DROP CONSTRAINT "moderation_label_src_uri_val_pk";--> statement-breakpoint
+ALTER TABLE "moderation_label" ADD CONSTRAINT "moderation_label_identity" UNIQUE NULLS NOT DISTINCT("src","uri","val","cid");

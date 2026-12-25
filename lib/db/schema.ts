@@ -494,7 +494,13 @@ export const moderationLabel = pgTable(
     exp: timestamp("exp", { withTimezone: true }),
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.src, t.uri, t.val] }), index("moderation_label_subject_idx").on(t.subjectDid, t.rkey)],
+  (t) => [
+    // As in Bluesky's own labeler, labels on different versions are
+    // separate, so lifting one from an old version leaves the others.
+    // Labels on every version (no cid) count as one version here.
+    unique("moderation_label_identity").on(t.src, t.uri, t.val, t.cid).nullsNotDistinct(),
+    index("moderation_label_subject_idx").on(t.subjectDid, t.rkey),
+  ],
 );
 
 /**

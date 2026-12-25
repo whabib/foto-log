@@ -42,10 +42,15 @@ export const MAX_LABEL_LAG_MS = 15 * 60_000;
 
 const decode = (data: Uint8Array) => decodeFirst(data) as [unknown, Uint8Array];
 
+/** What makes two of the labeler's labels the same one: the subject, the value, and the version it's about. */
+function labelKey(l: { uri: string; val: string; cid?: string | null }): string {
+  return `${l.uri}\n${l.val}\n${l.cid ?? ""}`;
+}
+
 /**
  * Saves labels about foto-log members (checked per call, so members who
  * joined during a run count): each one adds, replaces or negates the row
- * for its src, subject and value, but only if it's at least as new as what's
+ * for its src, subject, value and version (cid), but only if it's at least as new as what's
  * stored. Labels about anyone else are dropped. Returns how many were saved.
  */
 export async function applyLabels(labels: Label[]): Promise<number> {
@@ -76,8 +81,8 @@ export async function applyLabels(labels: Label[]): Promise<number> {
         receivedAt,
       })
       .onConflictDoUpdate({
-        target: [moderationLabel.src, moderationLabel.uri, moderationLabel.val],
-        set: { neg: l.neg, cid: l.cid, cts: l.cts, exp: l.exp, receivedAt },
+        target: [moderationLabel.src, moderationLabel.uri, moderationLabel.val, moderationLabel.cid],
+        set: { neg: l.neg, cts: l.cts, exp: l.exp, receivedAt },
         // An older label (a replay, or a lookup racing the stream) doesn't replace a newer one.
         setWhere: sql`${moderationLabel.cts} <= ${l.cts}`,
       })
@@ -169,6 +174,8 @@ export type StreamRead = {
   stoppedBy: "quiet" | "time" | "error";
   /** The stream said the saved cursor was older than what it keeps. */
   outdated: boolean;
+  /** The stream said the saved cursor is ahead of it: it started its numbering over. */
+  reset: boolean;
   /** When the newest label saved or passed over this run was made, to tell how far behind the stream is. */
   newest: Date | null;
 };
@@ -185,6 +192,7 @@ async function readStream(cursor: number | null): Promise<StreamRead> {
   let applied = 0;
   let last = cursor;
   let outdated = false;
+  let reset = false;
   let newest: Date | null = null;
   let queue = Promise.resolve();
   let failed = false;
@@ -233,6 +241,7 @@ async function readStream(cursor: number | null): Promise<StreamRead> {
         return;
       }
       if (frame.kind === "error") {
+        if (frame.error === "FutureCursor") reset = true;
         log.warn("The label stream sent an error", { error: frame.error, message: frame.message });
         finish("error");
         return;
@@ -262,7 +271,7 @@ async function readStream(cursor: number | null): Promise<StreamRead> {
     ws.onclose = () => finish("error");
   });
   await queue;
-  return { frames, applied, cursor: last, stoppedBy: failed ? "error" : stoppedBy, outdated, newest };
+  return { frames, applied, cursor: last, stoppedBy: failed ? "error" : stoppedBy, outdated, reset, newest };
 }
 
 export type LabelCatchUp = StreamRead & {
@@ -288,12 +297,17 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
   const saved = savedRaw !== null && /^\d+$/.test(savedRaw) ? Number(savedRaw) : null;
   const read = await readStream(saved);
   const db = await getDb();
-  if (read.outdated) {
+  if (read.outdated || read.reset) {
     // Part of the history since the cursor is gone: look everyone up again.
     // Before the cursor moves on, so a failure here comes back next run.
     await db.update(member).set({ labelsCheckedAt: null, labelsLookupAfter: null });
   }
-  if (read.cursor !== null && read.cursor !== saved) await writeState(CURSOR_KEY, String(read.cursor));
+  if (read.reset) {
+    // The saved cursor means nothing in the new numbering. Without one, the
+    // next run starts from now, and the lookups fill in what came before.
+    await db.delete(appState).where(eq(appState.key, CURSOR_KEY));
+    read.cursor = null;
+  } else if (read.cursor !== null && read.cursor !== saved) await writeState(CURSOR_KEY, String(read.cursor));
   let looked = 0;
   let lookupsFailed = 0;
   if (read.cursor !== null) ({ looked, failed: lookupsFailed } = await lookUpPending(Date.now() + LOOKUP_MS));
@@ -448,11 +462,11 @@ export async function lookUpLabels(did: string, deadline: number, after: string 
       if (err instanceof LookupDeadline) return false;
       throw err;
     }
-    const current = new Set(labels.filter((l) => !l.neg).map((l) => `${l.uri}\n${l.val}`));
+    const current = new Set(labels.filter((l) => !l.neg).map(labelKey));
     await applyLabels(labels);
     // Saved before this lookup and not returned by it: no longer active.
     const stale = await db
-      .select({ uri: moderationLabel.uri, val: moderationLabel.val })
+      .select({ uri: moderationLabel.uri, val: moderationLabel.val, cid: moderationLabel.cid })
       .from(moderationLabel)
       .where(
         and(
@@ -463,7 +477,7 @@ export async function lookUpLabels(did: string, deadline: number, after: string 
         ),
       );
     for (const s of stale) {
-      if (current.has(`${s.uri}\n${s.val}`)) continue;
+      if (current.has(labelKey(s))) continue;
       await db
         .update(moderationLabel)
         .set({ neg: true, receivedAt: sql`now()` })
@@ -472,6 +486,7 @@ export async function lookUpLabels(did: string, deadline: number, after: string 
             eq(moderationLabel.src, BSKY_MODERATION_DID),
             eq(moderationLabel.uri, s.uri),
             eq(moderationLabel.val, s.val),
+            sql`${moderationLabel.cid} IS NOT DISTINCT FROM ${s.cid}`,
             lt(moderationLabel.receivedAt, new Date(start)),
           ),
         );
@@ -524,9 +539,9 @@ async function liveLabels(subjects: string[]): Promise<ActiveLabel[]> {
   for (let i = 0; i < ask.length; i += QUERY_BATCH) {
     const batch = ask.slice(i, i + QUERY_BATCH);
     const found = new Map<string, Label>();
-    // Newest per subject and value, negations included.
+    // Newest per subject, value and version, negations included.
     for (const l of await queryLabels(batch, now + 10_000)) {
-      const key = `${l.uri}\n${l.val}`;
+      const key = labelKey(l);
       const prev = found.get(key);
       if (!prev || prev.cts <= l.cts) found.set(key, l);
     }
@@ -719,7 +734,7 @@ export async function moderatedSubjects(
   const subjectsSql = sql`
     WITH labeled AS (
       SELECT uri AS subject, subject_did AS did, collection, rkey,
-        array_agg(val ORDER BY val) AS vals,
+        array_agg(DISTINCT val ORDER BY val) AS vals,
         json_agg(json_build_object('uri', uri, 'val', val, 'cid', cid)) AS labels, max(cts) AS newest
       FROM ${moderationLabel}
       WHERE NOT neg AND (exp IS NULL OR exp > now())
