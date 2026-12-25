@@ -3,9 +3,9 @@
   "combiner": "OR",
   "conditions": [
     {
-      "displayName": "Litestream, the key upload or the nightly backup logged a failure",
+      "displayName": "Litestream or a PDS backup job logged a failure",
       "conditionMatchedLog": {
-        "filter": "resource.type=\"gce_instance\" AND logName=\"projects/foto-log-app/logs/syslog\" AND ((jsonPayload.message:\"litestream[\" AND jsonPayload.message:\"level=ERROR\") OR jsonPayload.message:\"litestream.service: Main process exited\" OR jsonPayload.message:\"pds-keys-backup.service: Failed\" OR jsonPayload.message:\"pds-backup.service: Failed\")"
+        "filter": "resource.type=\"gce_instance\" AND logName=\"projects/foto-log-app/logs/syslog\" AND ((jsonPayload.message:\"litestream[\" AND jsonPayload.message:\"level=ERROR\") OR jsonPayload.message:\"litestream.service: Main process exited\" OR jsonPayload.message:\"pds-keys-backup.service: Failed\" OR jsonPayload.message:\"pds-backup.service: Failed\" OR jsonPayload.message:\"pds-litestream-prune.service: Failed\")"
       }
     }
   ],
@@ -15,6 +15,6 @@
   },
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "Something that backs up the PDS failed on foto-log-pds: Litestream (streams the SQLite databases to gs://foto-log-pds-litestream), pds-keys-backup (uploads new account signing keys every 2 minutes) or pds-backup (the nightly encrypted backup). Check `sudo journalctl -u litestream -n 50`, `-u pds-keys-backup` or `-u pds-backup` on the VM. At most one email an hour. See docs/pds.md, Backups."
+    "content": "Something that backs up the PDS failed on foto-log-pds: Litestream (streams the SQLite databases to gs://foto-log-pds-litestream), pds-keys-backup (uploads new account signing keys every 2 minutes) pds-backup (the nightly encrypted backup) or pds-litestream-prune (deletes Litestream's copies of deleted accounts after 30 days). Check `sudo journalctl -u litestream -n 50`, `-u pds-keys-backup`, `-u pds-backup` or `-u pds-litestream-prune` on the VM. At most one email an hour. See docs/pds.md, Backups."
   }
 }

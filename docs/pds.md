@@ -374,9 +374,11 @@ Three layers, from most to least recent. Members' photos aren't in any of them: 
 | `pds-keys-backup` | each account's signing keys | within 2 minutes of a new account | 30 days | `gs://foto-log-pds-backups/keys/` |
 | `pds-backup` | databases, keys and config | nightly | 30 days | `gs://foto-log-pds-backups/daily/` |
 
+All three keep a deleted account's data for 30 days at most (Litestream through `pds-litestream-prune`, below).
+
 Plus the daily disk snapshot (see [Resources](#resources)). If the disk is lost, Litestream and the key uploads mean losing seconds of data instead of up to a day.
 
-The alert "pds.foto-log.com backups are failing" ([`infra/monitoring/pds-backups.json`](../infra/monitoring/pds-backups.json)) emails when Litestream logs an error or exits, or when `pds-keys-backup` or `pds-backup` fails. At most one email an hour.
+The alert "pds.foto-log.com backups are failing" ([`infra/monitoring/pds-backups.json`](../infra/monitoring/pds-backups.json)) emails when Litestream logs an error or exits, or when `pds-keys-backup`, `pds-backup` or `pds-litestream-prune` fails. Each upload has a deadline (`curl --max-time`), and `pds-keys-backup.service` has `TimeoutStartSec=100`, so a stuck run fails instead of hanging. At most one email an hour.
 
 ### Litestream
 
@@ -388,6 +390,8 @@ The alert "pds.foto-log.com backups are failing" ([`infra/monitoring/pds-backups
 - Daily snapshots, 3 days of history (`snapshot.retention: 72h`). The nightly backups keep 30.
 
 The PDS (0.7.1 in December 2026) opens its databases in WAL mode and leaves checkpoints to SQLite, which is what Litestream needs. Litestream isn't encrypted on the client (0.5 dropped `age` encryption), so the bucket holds the databases as they are, including password hashes and sessions: it's private, with public access prevention, and only the VM's service account and project owners can read it. It doesn't hold `pds.env`, so no PDS secrets.
+
+When an account is deleted, its folder disappears and Litestream stops replicating it, but it leaves that account's files in the bucket and stops applying retention to them. `/usr/local/sbin/pds-litestream-prune` ([`infra/pds/pds-litestream-prune`](../infra/pds/pds-litestream-prune)), run daily at 09:15 UTC by `pds-litestream-prune.timer`, deletes them once the folder has been gone for 30 days, like the nightly backups (then 7 more days in soft delete), as the privacy policy's "rolling schedule" promises. It keeps the date it first saw each one missing in `/var/lib/pds-litestream-prune/missing`, and stops without deleting anything if `/pds` isn't there or the listing fails. Tested 2026-12-25 with a fake account folder in the bucket: recorded as missing on the first run, deleted once its date was moved back 31 days.
 
 The service account can delete Litestream's files (Litestream deletes old ones itself). The nightly backups stay create-only, so a compromised VM can damage the continuous copies but not the 30 days of nightly ones.
 
@@ -432,32 +436,37 @@ On the restored copy, the test account's repository had the same head as product
 
 To restore for real, start from the latest nightly backup, then bring the databases and keys up to date:
 
-1. Download the backup with an owner account: `gcloud storage cp gs://foto-log-pds-backups/daily/… .`.
-2. Get the passphrase from `pds-backup-passphrase`.
-3. Decrypt it into `/pds` on the VM, or on a new one built as in this doc. That gives `pds.env`, the config and a day-old copy of everything else.
-4. Replace the databases with Litestream's copies, which are seconds old. Stop `litestream` first if it's running, and move each existing database (with its `-wal` and `-shm`) aside, because `litestream restore` won't overwrite a file. As root, with credentials that can read `gs://foto-log-pds-litestream`:
+1. On the VM you're restoring to (if it already runs the PDS, as after restoring a snapshot), stop everything that writes to `/pds` or restarts the PDS, and keep it stopped until the last step: `sudo systemctl stop pds-blobs-watchdog.timer pds-keys-backup.timer pds-litestream-prune.timer pds-backup.timer litestream pds`. The watchdog would otherwise start the PDS again after a mount repair.
+2. Download the backup with an owner account: `gcloud storage cp gs://foto-log-pds-backups/daily/… .`.
+3. Get the passphrase from `pds-backup-passphrase`. Decrypt the backup into `/pds` on the VM, or on a new one built as in this doc. That gives `pds.env`, the config, every account's keys and a day-old copy of the databases.
+4. Replace the databases with Litestream's copies, which are seconds old. Move each existing database (with its `-wal` and `-shm`) aside first, because `litestream restore` won't overwrite a file. As root, with credentials that can read `gs://foto-log-pds-litestream`. The script stops at the first failure, including a failed listing, so a partial restore never looks finished:
 
    ```sh
+   set -euo pipefail
    B=gs://foto-log-pds-litestream/pds
    for db in account sequencer did_cache; do
      litestream restore -o /pds/$db.sqlite $B/$db.sqlite
    done
-   # one per account: list them, then restore each into the same path under /pds/actors
-   gcloud storage ls "$B/actors/*/*/" | sed -n 's|.*/pds/actors/\([^/]*/[^/]*\)/store\.sqlite/$|\1|p' | sort -u | while read -r a; do
+   gcloud storage ls "$B/actors/*/*/" > /root/litestream-ls.txt
+   sed -n 's|.*/pds/actors/\([^/]*/[^/]*\)/store\.sqlite/$|\1|p' /root/litestream-ls.txt | sort -u > /root/litestream-actors.txt
+   [ -s /root/litestream-actors.txt ] || { echo "no accounts listed"; exit 1; }
+   while read -r a; do
      mkdir -p "/pds/actors/$a"
      litestream restore -o "/pds/actors/$a/store.sqlite" "$B/actors/$a/store.sqlite"
-   done
+   done < /root/litestream-actors.txt
+   echo "restored $(wc -l < /root/litestream-actors.txt) accounts"
    ```
 
-   Add `-timestamp 2026-12-25T12:00:00Z` to restore to a moment in the last 3 days instead.
-5. Decrypt the latest `gs://foto-log-pds-backups/keys/` file over `/pds` (`… | tar -C /pds -xzf -`) for the keys of accounts made since the nightly backup. Every `actors/*/<did>/` folder needs its `key` and `kem_key`.
+   Add `-timestamp 2026-12-25T12:00:00Z` to each restore for a moment in the last 3 days instead. The account count should match `select count(*) from actor` in the restored `account.sqlite`. Litestream's list can include accounts deleted in the last 30 days (see [Litestream](#litestream)); delete the restored folders of any DID that `account.sqlite` doesn't have.
+5. Keys for accounts made since the nightly backup: if the newest file in `gs://foto-log-pds-backups/keys/` is newer than the nightly backup you used, decrypt it over `/pds` (`… | tar -C /pds -xzf -`). If it's older, or there's none, keep the nightly backup's keys: an older archive could replace a newer key. Then check that every account has both files: `for d in /pds/actors/*/*/; do [ -s "$d/key" ] && [ -s "$d/kem_key" ] || echo "missing keys: $d"; done` should print nothing. An account still missing `key` needs its signing key rotated through PLC with the rotation key in `pds.env`.
 6. Blobs aren't in the backup; they're in `gs://foto-log-pds-blobs`. Before starting the PDS, set up the mount as in [Images in Cloud Storage](#images-in-cloud-storage):
    - install gcsfuse;
    - add the fstab line and create `/pds/blocks` and `/pds/blobtmp`;
    - add the `blobs-mount.conf` drop-in, then run `systemctl daemon-reload` and `mount /pds/blocks`.
 
-   The VM needs to run as a service account with `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the bucket. On a new VM, also add it to the org policy exception.
-7. Start the PDS and `litestream`. Check that `/xrpc/_health` is ok and that a known image loads through `com.atproto.sync.getBlob`, for example `?did=did:plc:hhecyqmyvil56ejmadyuavc6&cid=bafkreiei5yoixa2smvxprtvqrjoqdyrim4hhj3drymuzuhcfsugik57wdq`, before treating the restore as done.
+   The VM needs to run as a service account with `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the bucket, and the same roles as today on the backup and Litestream buckets. On a new VM, also add it to the org policy exception.
+7. On a new VM, set the backups up again, because the nightly backup holds only `/pds`: write the passphrase from Secret Manager to `/root/.pds-backup-passphrase` (mode 600); install Litestream as in [Litestream](#litestream) with [`infra/pds/litestream.yml`](../infra/pds/litestream.yml) as `/etc/litestream.yml`; install `infra/pds/pds-backup`, `pds-keys-backup` and `pds-litestream-prune` in `/usr/local/sbin` (mode 755) and their `.service` and `.timer` files from `infra/pds/` in `/etc/systemd/system`; `systemctl daemon-reload`, then `systemctl enable pds-backup.timer pds-keys-backup.timer pds-litestream-prune.timer litestream`. The image watchdog isn't in the repo yet: set it up as described in [Monitoring the image mount](#monitoring-the-image-mount).
+8. Start the PDS, then `litestream` and the timers stopped in step 1. Check that `/xrpc/_health` is ok and that a known image loads through `com.atproto.sync.getBlob`, for example `?did=did:plc:hhecyqmyvil56ejmadyuavc6&cid=bafkreiei5yoixa2smvxprtvqrjoqdyrim4hhj3drymuzuhcfsugik57wdq`. Then run `systemctl start pds-keys-backup pds-backup` and check that each logs `uploaded`, and that `journalctl -u litestream` shows no errors, before treating the restore as done.
 
 Caddy will get new certificates.
 

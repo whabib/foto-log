@@ -21,10 +21,10 @@ trap 'rm -rf "$WORK"' EXIT
 FILE="pds-keys-$STAMP.tar.gz.gpg"
 printf '%s\n' "$LIST" | tar -czf - -T - | gpg --batch --yes --quiet --pinentry-mode loopback \
   --passphrase-file "$KEY" --symmetric --cipher-algo AES256 -o "$WORK/$FILE"
-TOKEN=$(curl -sf -H "Metadata-Flavor: Google" \
+TOKEN=$(curl -sf --max-time 10 -H "Metadata-Flavor: Google" \
   http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-curl -sf -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+curl -sf --max-time 60 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
   --data-binary @"$WORK/$FILE" \
   "https://storage.googleapis.com/upload/storage/v1/b/$BUCKET/o?uploadType=media&ifGenerationMatch=0&name=keys%2F$FILE"
 echo "$SUM" > "$STATE/last"

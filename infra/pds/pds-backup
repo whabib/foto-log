@@ -23,12 +23,14 @@ find . \( -path ./caddy -o -path ./blocks -o -path ./blocks.disk-rollback \) -pr
 done
 # Each account's signing keys (actors/*/<did>/key and kem_key) are plain files, not SQLite.
 find actors -type f \( -name key -o -name kem_key \) -print | while read -r k; do
-  mkdir -p "$STAGE/$(dirname "$k")" && cp -a "$k" "$STAGE/$k"
+  mkdir -p "$STAGE/$(dirname "$k")"
+  cp -a "$k" "$STAGE/$k"
 done
 # Blobs live in gs://foto-log-pds-blobs (mounted at /pds/blocks with gcsfuse,
 # versioned), so they are not copied here. Config:
 cp -a pds.env compose.yaml "$STAGE/"
-mkdir -p "$STAGE/caddy/etc/caddy" && cp -a caddy/etc/caddy/Caddyfile "$STAGE/caddy/etc/caddy/"
+mkdir -p "$STAGE/caddy/etc/caddy"
+cp -a caddy/etc/caddy/Caddyfile "$STAGE/caddy/etc/caddy/"
 [ -d caddy-build ] && cp -a caddy-build "$STAGE/"
 
 FILE="pds-$STAMP.tar.gz.gpg"
@@ -36,10 +38,10 @@ tar -C "$STAGE" -czf - . | gpg --batch --yes --quiet --pinentry-mode loopback \
   --passphrase-file "$KEY" --symmetric --cipher-algo AES256 -o "$OUT/$FILE"
 # Upload with the JSON API: the VM's service account may only create objects
 # (roles/storage.objectCreator), and gcloud storage cp also wants to read them.
-TOKEN=$(curl -sf -H "Metadata-Flavor: Google" \
+TOKEN=$(curl -sf --max-time 10 -H "Metadata-Flavor: Google" \
   http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-curl -sf -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+curl -sf --max-time 60 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
   --data-binary @"$OUT/$FILE" \
   "https://storage.googleapis.com/upload/storage/v1/b/${BUCKET#gs://}/o?uploadType=media&ifGenerationMatch=0&name=daily%2F$FILE"
 echo "pds-backup: uploaded $BUCKET/daily/$FILE ($(stat -c %s "$OUT/$FILE") bytes)"
