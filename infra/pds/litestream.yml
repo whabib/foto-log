@@ -1,0 +1,27 @@
+# Litestream on foto-log-pds: streams every PDS SQLite database to
+# gs://foto-log-pds-litestream about once a second. Copy of the repo's
+# infra/pds/litestream.yml; installed as /etc/litestream.yml. See docs/pds.md.
+dbs:
+  - path: /pds/account.sqlite
+    replica:
+      url: gs://foto-log-pds-litestream/pds/account.sqlite
+  - path: /pds/sequencer.sqlite
+    replica:
+      url: gs://foto-log-pds-litestream/pds/sequencer.sqlite
+  - path: /pds/did_cache.sqlite
+    replica:
+      url: gs://foto-log-pds-litestream/pds/did_cache.sqlite
+  # One repository database per account, actors/<prefix>/<did>/store.sqlite.
+  # watch picks up new accounts within seconds, without a restart.
+  - dir: /pds/actors
+    pattern: "store.sqlite"
+    recursive: true
+    watch: true
+    replica:
+      url: gs://foto-log-pds-litestream/pds/actors
+
+# A full snapshot of each database daily; keep 3 days of point-in-time
+# history. The nightly encrypted backups in gs://foto-log-pds-backups keep 30.
+snapshot:
+  interval: 24h
+  retention: 72h

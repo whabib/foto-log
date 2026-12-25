@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up the PDS to GCS
+After=pds.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pds-backup
+Nice=10
+TimeoutStartSec=30min

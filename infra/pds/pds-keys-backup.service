@@ -1,0 +1,9 @@
+[Unit]
+Description=Upload new PDS account signing keys
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pds-keys-backup
+# Fail a stuck run before the next 2-minute firing, so the alert sees it and the next run retries.
+TimeoutStartSec=100

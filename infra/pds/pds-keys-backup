@@ -1,0 +1,31 @@
+#!/bin/bash
+# Copy of the repo's infra/pds/pds-keys-backup; installed as /usr/local/sbin/pds-keys-backup.
+# Uploads each account's signing keys (actors/*/<did>/key and kem_key) soon after
+# they are created. Litestream streams the SQLite databases but not these files,
+# and the nightly pds-backup runs only once a day. Run every 2 minutes by
+# pds-keys-backup.timer; does nothing unless a key file changed since the last
+# upload. Encrypted with the same passphrase as pds-backup, uploaded to
+# gs://foto-log-pds-backups/keys/ (create-only, like the nightly backups).
+set -euo pipefail
+BUCKET=foto-log-pds-backups
+KEY=/root/.pds-backup-passphrase
+STATE=/var/lib/pds-keys-backup
+mkdir -p "$STATE"
+cd /pds
+LIST=$(find actors -type f \( -name key -o -name kem_key \) | sort)
+SUM=$(printf '%s\n' "$LIST" | xargs -r sha256sum | sha256sum | cut -d' ' -f1)
+[ "$SUM" = "$(cat "$STATE/last" 2>/dev/null || true)" ] && exit 0
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+WORK=$(mktemp -d /var/tmp/pds-keys.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+FILE="pds-keys-$STAMP.tar.gz.gpg"
+printf '%s\n' "$LIST" | tar -czf - -T - | gpg --batch --yes --quiet --pinentry-mode loopback \
+  --passphrase-file "$KEY" --symmetric --cipher-algo AES256 -o "$WORK/$FILE"
+TOKEN=$(curl -sf --max-time 10 -H "Metadata-Flavor: Google" \
+  http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+curl -sf --max-time 60 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+  --data-binary @"$WORK/$FILE" \
+  "https://storage.googleapis.com/upload/storage/v1/b/$BUCKET/o?uploadType=media&ifGenerationMatch=0&name=keys%2F$FILE"
+echo "$SUM" > "$STATE/last"
+echo "pds-keys-backup: uploaded gs://$BUCKET/keys/$FILE ($(printf '%s\n' "$LIST" | wc -l) files)"
