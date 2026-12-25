@@ -6,6 +6,8 @@
 # as one tar encrypted with the passphrase in /root/.pds-backup-passphrase
 # (a copy of Secret Manager's pds-backup-passphrase), uploaded to GCS.
 set -euo pipefail
+# Private files and folders, so a restore from this archive keeps /pds at 700 like the PDS installer.
+umask 077
 BUCKET=gs://foto-log-pds-backups
 SRC=/pds
 KEY=/root/.pds-backup-passphrase
