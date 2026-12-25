@@ -7,6 +7,8 @@
 # upload. Encrypted with the same passphrase as pds-backup, uploaded to
 # gs://foto-log-pds-backups/keys/ (create-only, like the nightly backups).
 set -euo pipefail
+# Private files and folders, so a restore from this archive keeps /pds at 700 like the PDS installer.
+umask 077
 BUCKET=foto-log-pds-backups
 KEY=/root/.pds-backup-passphrase
 STATE=/var/lib/pds-keys-backup

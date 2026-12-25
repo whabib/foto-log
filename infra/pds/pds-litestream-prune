@@ -5,24 +5,32 @@
 # leaves its files in the bucket, and its retention no longer runs. This
 # deletes them once the folder has been gone for 30 days, the same as the
 # nightly backups. Run daily by pds-litestream-prune.timer.
+# When each folder was first seen missing is kept in the bucket itself
+# (prune-state/missing.txt, outside pds/), so losing the disk doesn't restart
+# the 30 days.
 set -euo pipefail
 B=gs://foto-log-pds-litestream/pds/actors
 KEEP_DAYS=30
-STATE=/var/lib/pds-litestream-prune
-mkdir -p "$STATE"
-touch "$STATE/missing"
+STATE_OBJ=gs://foto-log-pds-litestream/prune-state/missing.txt
 # Never act if the data folder isn't there (wrong disk, failed mount).
 [ -f /pds/account.sqlite ] && [ -d /pds/actors ] || { echo "pds-litestream-prune: /pds not present, stopping" >&2; exit 1; }
 # A failed listing must stop the run, so list first, then parse.
 LISTING=$(gcloud storage ls "$B/*/*/")
 NOW=$(date +%s)
-NEW=$(mktemp)
-trap 'rm -f "$NEW"' EXIT
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+OLD="$WORK/old"; NEW="$WORK/new"
+: > "$NEW"
+# The state file not existing yet is fine; any other read error stops the run.
+if ! gcloud storage cat "$STATE_OBJ" > "$OLD" 2> "$WORK/err"; then
+  grep -qiE 'matched no objects|not ?found|404' "$WORK/err" || { cat "$WORK/err" >&2; exit 1; }
+  : > "$OLD"
+fi
 printf '%s\n' "$LISTING" | sed -n 's|.*/pds/actors/\([^/]*/[^/]*\)/store\.sqlite/$|\1|p' | sort -u | while read -r a; do
   if [ -d "/pds/actors/$a" ]; then
     continue
   fi
-  since=$(awk -v a="$a" '$1 == a { print $2 }' "$STATE/missing")
+  since=$(awk -v a="$a" '$1 == a { print $2 }' "$OLD")
   since=${since:-$NOW}
   if [ $(( (NOW - since) / 86400 )) -ge $KEEP_DAYS ]; then
     gcloud storage rm -r --quiet "$B/$a/"
@@ -31,6 +39,5 @@ printf '%s\n' "$LISTING" | sed -n 's|.*/pds/actors/\([^/]*/[^/]*\)/store\.sqlite
     echo "$a $since" >> "$NEW"
   fi
 done
-mv "$NEW" "$STATE/missing"
-trap - EXIT
-echo "pds-litestream-prune: $(wc -l < "$STATE/missing") deleted account(s) waiting out the $KEEP_DAYS days"
+gcloud storage cp --quiet "$NEW" "$STATE_OBJ"
+echo "pds-litestream-prune: $(wc -l < "$NEW") deleted account(s) waiting out the $KEEP_DAYS days"

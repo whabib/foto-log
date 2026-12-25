@@ -436,28 +436,45 @@ On the restored copy, the test account's repository had the same head as product
 
 To restore for real, start from the latest nightly backup, then bring the databases and keys up to date:
 
-1. On the VM you're restoring to (if it already runs the PDS, as after restoring a snapshot), stop everything that writes to `/pds` or restarts the PDS, and keep it stopped until the last step: `sudo systemctl stop pds-blobs-watchdog.timer pds-keys-backup.timer pds-litestream-prune.timer pds-backup.timer litestream pds`. The watchdog would otherwise start the PDS again after a mount repair.
+1. On the VM you're restoring to (if it already runs the PDS, as after restoring a snapshot), stop everything that writes to `/pds` or restarts the PDS, and keep it stopped until the last step. Timers first, so they can't start a job, then any job already running, then the PDS and Litestream:
+
+   ```sh
+   sudo systemctl stop pds-blobs-watchdog.timer pds-keys-backup.timer pds-litestream-prune.timer pds-backup.timer
+   sudo systemctl stop pds-blobs-watchdog.service pds-keys-backup.service pds-litestream-prune.service pds-backup.service
+   sudo systemctl stop pds litestream
+   ```
+
+   The watchdog would otherwise start the PDS again after a mount repair. On a new VM, install the Litestream package now (as in [Litestream](#litestream)), for `litestream restore` in step 4, and stop its service right away (`sudo systemctl disable --now litestream`) until step 7 configures it.
 2. Download the backup with an owner account: `gcloud storage cp gs://foto-log-pds-backups/daily/… .`.
-3. Get the passphrase from `pds-backup-passphrase`. Decrypt the backup into `/pds` on the VM, or on a new one built as in this doc. That gives `pds.env`, the config, every account's keys and a day-old copy of the databases.
-4. Replace the databases with Litestream's copies, which are seconds old. Move each existing database (with its `-wal` and `-shm`) aside first, because `litestream restore` won't overwrite a file. As root, with credentials that can read `gs://foto-log-pds-litestream`. The script stops at the first failure, including a failed listing, so a partial restore never looks finished:
+3. Get the passphrase from `pds-backup-passphrase`. Decrypt the backup into `/pds` on the VM, or on a new one built as in this doc, then `sudo chmod 700 /pds`: the PDS keeps it private, and backups made before 2026-12-26 record it as 755. That gives `pds.env`, the config, every account's keys and a day-old copy of the databases.
+4. Replace the databases with Litestream's copies, which are seconds old. As root, with credentials that can read `gs://foto-log-pds-litestream`. Each database is restored to a temporary file and moved into place only if the restore worked, so the nightly copy from step 3 stays wherever Litestream has nothing better. The accounts come from the restored `account.sqlite`, not from the bucket, which also has accounts deleted in the last 30 days.
 
    ```sh
    set -euo pipefail
+   umask 077
    B=gs://foto-log-pds-litestream/pds
+   TS=""   # for a point in time in the last 3 days: TS="-timestamp 2026-12-25T12:00:00Z"
+   put() {  # put <local path> <replica url>: restore to a temp file, then replace the database
+     rm -f "$1.restoring"
+     litestream restore $TS -o "$1.restoring" "$2" || return 1
+     rm -f "$1-wal" "$1-shm"
+     mv "$1.restoring" "$1"
+   }
    for db in account sequencer did_cache; do
-     litestream restore -o /pds/$db.sqlite $B/$db.sqlite
+     put /pds/$db.sqlite $B/$db.sqlite
    done
-   gcloud storage ls "$B/actors/*/*/" > /root/litestream-ls.txt
-   sed -n 's|.*/pds/actors/\([^/]*/[^/]*\)/store\.sqlite/$|\1|p' /root/litestream-ls.txt | sort -u > /root/litestream-actors.txt
-   [ -s /root/litestream-actors.txt ] || { echo "no accounts listed"; exit 1; }
-   while read -r a; do
-     mkdir -p "/pds/actors/$a"
-     litestream restore -o "/pds/actors/$a/store.sqlite" "$B/actors/$a/store.sqlite"
-   done < /root/litestream-actors.txt
-   echo "restored $(wc -l < /root/litestream-actors.txt) accounts"
+   sqlite3 -readonly /pds/account.sqlite "select did from actor" > /root/restore-dids.txt
+   [ -s /root/restore-dids.txt ] || { echo "no accounts in account.sqlite"; exit 1; }
+   fails=0
+   while read -r did; do
+     dir="/pds/actors/$(printf '%s' "$did" | sha256sum | cut -c1-2)/$did"   # the PDS's own layout
+     mkdir -p "$dir"
+     put "$dir/store.sqlite" "$B/actors/${dir#/pds/actors/}/store.sqlite" || { echo "NOT RESTORED: $did"; fails=$((fails+1)); }
+   done < /root/restore-dids.txt
+   echo "$(wc -l < /root/restore-dids.txt) accounts, $fails not restored from Litestream"
    ```
 
-   Add `-timestamp 2026-12-25T12:00:00Z` to each restore for a moment in the last 3 days instead. The account count should match `select count(*) from actor` in the restored `account.sqlite`. Litestream's list can include accounts deleted in the last 30 days (see [Litestream](#litestream)); delete the restored folders of any DID that `account.sqlite` doesn't have.
+   With the latest state (`TS` empty), `NOT RESTORED` should never appear: stop and find out why before going on. With a timestamp, Litestream refuses a database that has no backup at or before that moment, such as an account idle since before Litestream's 3-day window; those keep the nightly copy, which is then the newer one anyway. An account that's in `account.sqlite` but has neither copy (made after the nightly backup, and its restore failed) needs Litestream fixed before the PDS starts. A folder whose name isn't on that list belongs to a deleted account: move it out of `/pds/actors`.
 5. Keys for accounts made since the nightly backup: if the newest file in `gs://foto-log-pds-backups/keys/` is newer than the nightly backup you used, decrypt it over `/pds` (`… | tar -C /pds -xzf -`). If it's older, or there's none, keep the nightly backup's keys: an older archive could replace a newer key. Then check that every account has both files: `for d in /pds/actors/*/*/; do [ -s "$d/key" ] && [ -s "$d/kem_key" ] || echo "missing keys: $d"; done` should print nothing. An account still missing `key` needs its signing key rotated through PLC with the rotation key in `pds.env`.
 6. Blobs aren't in the backup; they're in `gs://foto-log-pds-blobs`. Before starting the PDS, set up the mount as in [Images in Cloud Storage](#images-in-cloud-storage):
    - install gcsfuse;
@@ -485,7 +502,7 @@ What was done, with an owner account (`P=--project=foto-log-app`), so it can be 
 
 Rollback: the old zonal disk `foto-log-pds` (detached) and the snapshot `foto-log-pds-pre-regional` are kept until 2027-01-01. To go back, stop the VM, swap the disks the other way and start it; data written since the move would have to come from Litestream. After that date, delete both (`gcloud compute disks delete foto-log-pds --zone=us-central1-a`, `gcloud compute snapshots delete foto-log-pds-pre-regional`).
 
-If `us-central1-a` goes down: create a VM in `us-central1-b` with the same name, service account, scopes, network tag and Shielded VM settings, booting from `foto-log-pds-r` (`gcloud compute instances attach-disk … --force-attach` if the old VM still holds it), and move the static IP to it. The org policy exception lists the VM by zone, so add `projects/foto-log-app/zones/us-central1-b/instances/foto-log-pds` first (see [Org policy exception](#org-policy-exception)).
+If `us-central1-a` goes down: create a VM in `us-central1-b` with the same name, service account, scopes, network tag and Shielded VM settings, booting from `foto-log-pds-r` (`gcloud compute instances attach-disk … --force-attach` if the old VM still holds it), and give it both of the old VM's addresses. They're regional, but a stopped VM in a failed zone still holds them, so first turn off its deletion protection and delete it, keeping the disk: `gcloud compute instances update foto-log-pds --zone=us-central1-a --no-deletion-protection`, then `gcloud compute instances delete foto-log-pds --zone=us-central1-a --keep-disks=all`. Create the new one with `--address=foto-log-pds-ip` (the external `35.223.75.163`) and `--private-network-ip=foto-log-pds-internal` (`10.128.0.2`). The internal address matters: the invite service listens only on `10.128.0.2`, and foto-log.com's sign-up calls it there (see [The invite service](#the-invite-service)), so with any other address sign-ups break even though the PDS looks healthy. The org policy exception lists the VM by zone, so add `projects/foto-log-app/zones/us-central1-b/instances/foto-log-pds` first (see [Org policy exception](#org-policy-exception)).
 
 ## Still to do
 
