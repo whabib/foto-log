@@ -176,6 +176,13 @@
       "when": 1798170338913,
       "tag": "0024_moderation_labels",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798173664907,
+      "tag": "0025_label_versions",
+      "breakpoints": true
     }
   ]
 }
