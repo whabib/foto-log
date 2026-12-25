@@ -7,6 +7,7 @@ import { memberPath, photoKeyPath, thumbnailUrl } from "@/lib/photos/urls";
 import { hourBucket } from "@/lib/views";
 import { REPORT_ROWS, type PhotoViews, viewsByMember, viewsByPhoto } from "@/lib/views-server";
 import CdnImg from "@/app/components/CdnImg";
+import AdminShell from "../AdminShell";
 
 export const metadata: Metadata = { title: "Reports · Admin · foto-log" };
 
@@ -60,7 +61,7 @@ function PhotoTable({ rows, caption }: { rows: PhotoViews[]; caption: string }) 
   );
 }
 
-/** Admin reports: photo views, all time and in the last day, and views by member. */
+/** The admin tool's Reports tab: photo views, all time and in the last day, and views by member. */
 export default async function ReportsPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -74,11 +75,7 @@ export default async function ReportsPage() {
   const [allTime, lastDay, members] = await Promise.all([viewsByPhoto(null), viewsByPhoto(since), viewsByMember()]);
 
   return (
-    <main className="admin-page">
-      <p>
-        <Link href="/admin">‹ Admin</Link>
-      </p>
-      <h1>Reports</h1>
+    <AdminShell tab="reports">
       <p className="muted">
         The top {REPORT_ROWS} of each. A view is a photo page or member page open in a browser for a couple of seconds,
         counted once per photo per browser tab; owners&rsquo; own visits don&rsquo;t count. Views are counted by the
@@ -124,6 +121,6 @@ export default async function ReportsPage() {
           </table>
         </div>
       )}
-    </main>
+    </AdminShell>
   );
 }

@@ -7,6 +7,7 @@ import { MODERATION_PAGE_SIZE, moderatedSubjects, type ModeratedSubject } from "
 import { moderationFor } from "@/lib/moderation";
 import { pageParam } from "@/lib/page-param";
 import { memberPath, photoKeyPath } from "@/lib/photos/urls";
+import AdminShell from "../AdminShell";
 import HideForm from "./HideForm";
 import OverrideActions from "./OverrideActions";
 
@@ -48,7 +49,7 @@ function effect(s: ModeratedSubject): string {
 }
 
 /**
- * Admin moderation: everything foto-log has a moderation label for (from
+ * The admin tool's Moderation tab: everything foto-log has a moderation label for (from
  * Bluesky's moderators) or an admin override on, with what each does, and
  * buttons to show it anyway, hide it, or go back to following its labels.
  */
@@ -64,11 +65,7 @@ export default async function ModerationPage({ searchParams }: PageProps<"/admin
   const pageHref = (n: number) => `/admin/moderation?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(n) })}`;
 
   return (
-    <main className="admin-page">
-      <p>
-        <Link href="/admin">‹ Admin</Link>
-      </p>
-      <h1>Moderation</h1>
+    <AdminShell tab="moderation">
       <p>
         Labels from Bluesky&apos;s moderators on foto-log members&apos; accounts, photos and posts. Removal labels
         (!hide, !takedown) take content off foto-log; other labels cover a photo until the viewer chooses to see it, and
@@ -148,6 +145,6 @@ export default async function ModerationPage({ searchParams }: PageProps<"/admin
           {page < pages ? <Link href={pageHref(page + 1)}>Older</Link> : <span />}
         </nav>
       )}
-    </main>
+    </AdminShell>
   );
 }
