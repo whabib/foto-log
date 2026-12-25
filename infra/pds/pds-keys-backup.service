@@ -1,0 +1,7 @@
+[Unit]
+Description=Upload new PDS account signing keys
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pds-keys-backup

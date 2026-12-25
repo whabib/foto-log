@@ -14,17 +14,18 @@ All in project `foto-log-app`.
 | Boot disk | `foto-log-pds`, 30 GB pd-balanced. `/pds` (SQLite databases, config) lives on it; blobs (images) live in Cloud Storage since 2026-11-30 |
 | Blobs bucket | `gs://foto-log-pds-blobs` (us-central1): uniform access, public access prevention, versioning, noncurrent versions deleted after 30 days. Mounted at `/pds/blocks` with gcsfuse (see [Images in Cloud Storage](#images-in-cloud-storage)) |
 | Static IP | `foto-log-pds-ip` (regional, us-central1): `35.223.75.163`. IPv4 only: the default subnet isn't dual-stack |
-| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the blobs bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
+| Service account | `foto-log-pds@foto-log-app.iam.gserviceaccount.com`, only `roles/logging.logWriter` and `roles/monitoring.metricWriter` on the project and `roles/storage.objectCreator` on the backups bucket, `roles/storage.objectAdmin` on the Litestream bucket, `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the blobs bucket, `roles/dns.admin` on the `foto-log-acme` zone only, and the custom project role `dnsZoneLister` (just `dns.managedZones.list`, which the Caddy DNS plugin needs to find the zone). Scope `cloud-platform`, limited by IAM. It can't read any secrets or touch other DNS zones' records |
 | Snapshots | Schedule `foto-log-pds-daily` on the boot disk: daily at 08:00 UTC, kept 7 days, stored in us-central1, kept if the disk is deleted |
 | DNS (Route 53) | `pds.foto-log.com` A `35.223.75.163` and `*.foto-log.com` A `35.223.75.163`, TTL 300. `foto-log.com`, `www` and the Resend records have their own records, so the wildcard doesn't affect them |
 | Cloud DNS zone | `foto-log-acme` for `acme.foto-log.com`, public, only for ACME DNS-01 challenges. Route 53 delegates it (NS `ns-cloud-e1..e4.googledomains.com`) and has `_acme-challenge.foto-log.com` CNAME `_acme-challenge.acme.foto-log.com` |
 | Backups bucket | `gs://foto-log-pds-backups` (us-central1): uniform access, public access prevention, versioning, objects and noncurrent versions deleted after 30 days. The VM's service account has only `roles/storage.objectCreator` on it: it can add backups but not read, overwrite or delete them |
+| Litestream bucket | `gs://foto-log-pds-litestream` (us-central1): uniform access, public access prevention, soft delete 7 days (the default), no versioning. Litestream's continuous copies of the SQLite databases (see [Backups](#backups)). The VM's service account has `roles/storage.objectAdmin` on it, because Litestream lists, reads and deletes its own files |
 | Uptime check | `foto-log-pds-health`: GET `https://pds.foto-log.com/xrpc/_health` every 5 minutes, expects `"version"` |
 | Uptime check | `foto-log-pds-blob`: GET the canary image through `com.atproto.sync.getBlob` every 5 minutes, expects 200 (see [Monitoring the image mount](#monitoring-the-image-mount)) |
 | Alert policy | "pds.foto-log.com is down" (`infra/monitoring/pds-uptime.json`): `foto-log-pds-health` failing from 2+ regions, to the "foto-log alerts" channel |
 | Alert policy | "pds.foto-log.com images are failing" (`infra/monitoring/pds-blob-uptime.json`): `foto-log-pds-blob` failing from 2+ regions, same channel |
 
-Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots and backups under $1 each, plus egress).
+Approximate cost: about $20/month (e2-small about $12, disk $3, in-use static IPv4 about $3.65, Cloud DNS zone $0.20, Cloud Storage for images about $0.02/GB, snapshots, backups and Litestream under $1 each, plus egress).
 
 ### Org policy exception
 
@@ -365,9 +366,49 @@ Ubuntu's `unattended-upgrades` is on (daily security updates). `/etc/apt/apt.con
 
 ## Backups
 
-`/usr/local/sbin/pds-backup`, run by `pds-backup.timer` every night at 07:30 UTC (up to 10 minutes later), before the 08:00 snapshot:
+Three layers, from most to least recent. Members' photos aren't in any of them: they're in the blobs bucket (see [Images in Cloud Storage](#images-in-cloud-storage)).
 
-1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs. Also copies `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`. Not the blobs: they're in the blobs bucket (see the restore steps).
+| What | Copies | How often | Kept | Where |
+|---|---|---|---|---|
+| Litestream | every SQLite database | about every second | 3 days of point-in-time history | `gs://foto-log-pds-litestream/pds/` |
+| `pds-keys-backup` | each account's signing keys | within 2 minutes of a new account | 30 days | `gs://foto-log-pds-backups/keys/` |
+| `pds-backup` | databases, keys and config | nightly | 30 days | `gs://foto-log-pds-backups/daily/` |
+
+Plus the daily disk snapshot (see [Resources](#resources)). If the disk is lost, Litestream and the key uploads mean losing seconds of data instead of up to a day.
+
+The alert "pds.foto-log.com backups are failing" ([`infra/monitoring/pds-backups.json`](../infra/monitoring/pds-backups.json)) emails when Litestream logs an error or exits, or when `pds-keys-backup` or `pds-backup` fails. At most one email an hour.
+
+### Litestream
+
+[Litestream](https://litestream.io) 0.5.21, installed 2026-12-25 from the release's `.deb` (`litestream-0.5.21-linux-x86_64.deb`, SHA-256 checked against the release's `checksums.txt`). It runs as `litestream.service` (the package's unit, `Restart=always`) with `/etc/litestream.yml`, a copy of [`infra/pds/litestream.yml`](../infra/pds/litestream.yml):
+
+- `account.sqlite`, `sequencer.sqlite` and `did_cache.sqlite` by path.
+- Every `actors/<prefix>/<did>/store.sqlite` through a `dir` entry with `recursive` and `watch`, so a new account's database is picked up within seconds, without a restart. Tested with a scratch directory and its own config: a database created after Litestream started was replicated and restored about 3 seconds later.
+- It doesn't scan `/pds` as a whole, so it never walks the gcsfuse mount at `/pds/blocks`.
+- Daily snapshots, 3 days of history (`snapshot.retention: 72h`). The nightly backups keep 30.
+
+The PDS (0.7.1 in December 2026) opens its databases in WAL mode and leaves checkpoints to SQLite, which is what Litestream needs. Litestream isn't encrypted on the client (0.5 dropped `age` encryption), so the bucket holds the databases as they are, including password hashes and sessions: it's private, with public access prevention, and only the VM's service account and project owners can read it. It doesn't hold `pds.env`, so no PDS secrets.
+
+The service account can delete Litestream's files (Litestream deletes old ones itself). The nightly backups stay create-only, so a compromised VM can damage the continuous copies but not the 30 days of nightly ones.
+
+Check it with `sudo journalctl -u litestream -n 20` and `sudo litestream databases`. It doesn't need restarting when the PDS restarts. Upgrade by installing a newer `.deb` and `sudo systemctl restart litestream`.
+
+Tested 2026-12-25: restored `account.sqlite` and the test account's `store.sqlite` to a temporary folder. Both passed `pragma integrity_check`, the account count matched (10) and the repository's `rev` matched production.
+
+### Signing keys
+
+Each account folder has two small files next to `store.sqlite`, `key` (the repository signing key) and `kem_key`. They aren't SQLite, so Litestream doesn't copy them. Until 2026-12-25 the nightly backup didn't copy them either; only the disk snapshot had them. Without `key` an account can't publish anything until its signing key is rotated through PLC with the PDS's rotation key.
+
+- `/usr/local/sbin/pds-keys-backup` ([`infra/pds/pds-keys-backup`](../infra/pds/pds-keys-backup)), run every 2 minutes by `pds-keys-backup.timer`. If any key file changed since its last upload (it keeps a checksum in `/var/lib/pds-keys-backup/last`), it tars all of them, encrypts the tar like the nightly backup and uploads it as `gs://foto-log-pds-backups/keys/pds-keys-<UTC timestamp>.tar.gz.gpg`. Otherwise it does nothing. It only uploads when accounts are added, so a quiet month can leave no file there younger than 30 days; the nightly backup has the keys too.
+- `pds-backup` now copies them as well.
+
+Tested 2026-12-25: both the first key upload and a nightly backup decrypted with the passphrase and held all 20 key files on disk.
+
+### Nightly backup
+
+`/usr/local/sbin/pds-backup` ([`infra/pds/pds-backup`](../infra/pds/pds-backup)), run by `pds-backup.timer` every night at 07:30 UTC (up to 10 minutes later), before the 08:00 snapshot:
+
+1. Copies every SQLite database under `/pds` (`account`, `sequencer`, `did_cache` and each `actors/*/<did>/store.sqlite`) with `sqlite3 .backup`, which is consistent while the PDS runs, and each account's `key` and `kem_key`. Also copies `pds.env`, `compose.yaml`, the Caddyfile and `caddy-build/`. Not the blobs: they're in the blobs bucket (see the restore steps).
 2. Tars and encrypts it with GPG (AES-256) using a passphrase. The passphrase is in Secret Manager as `pds-backup-passphrase`, with a copy at `/root/.pds-backup-passphrase` (mode 600) for the job.
 3. Uploads it as `gs://foto-log-pds-backups/daily/pds-<UTC timestamp>.tar.gz.gpg` through the Cloud Storage JSON API with `ifGenerationMatch=0`, because `gcloud storage cp` also needs read access.
 
@@ -389,18 +430,34 @@ Tested 2026-11-30:
 
 On the restored copy, the test account's repository had the same head as production and its password worked. The temporary VM and snapshot were deleted afterwards.
 
-To restore for real:
+To restore for real, start from the latest nightly backup, then bring the databases and keys up to date:
 
 1. Download the backup with an owner account: `gcloud storage cp gs://foto-log-pds-backups/daily/… .`.
 2. Get the passphrase from `pds-backup-passphrase`.
-3. Decrypt it into `/pds` on the VM, or on a new one built as in this doc.
-4. Blobs aren't in the backup; they're in `gs://foto-log-pds-blobs`. Before starting the PDS, set up the mount as in [Images in Cloud Storage](#images-in-cloud-storage):
+3. Decrypt it into `/pds` on the VM, or on a new one built as in this doc. That gives `pds.env`, the config and a day-old copy of everything else.
+4. Replace the databases with Litestream's copies, which are seconds old. Stop `litestream` first if it's running, and move each existing database (with its `-wal` and `-shm`) aside, because `litestream restore` won't overwrite a file. As root, with credentials that can read `gs://foto-log-pds-litestream`:
+
+   ```sh
+   B=gs://foto-log-pds-litestream/pds
+   for db in account sequencer did_cache; do
+     litestream restore -o /pds/$db.sqlite $B/$db.sqlite
+   done
+   # one per account: list them, then restore each into the same path under /pds/actors
+   gcloud storage ls "$B/actors/*/*/" | sed -n 's|.*/pds/actors/\([^/]*/[^/]*\)/store\.sqlite/$|\1|p' | sort -u | while read -r a; do
+     mkdir -p "/pds/actors/$a"
+     litestream restore -o "/pds/actors/$a/store.sqlite" "$B/actors/$a/store.sqlite"
+   done
+   ```
+
+   Add `-timestamp 2026-12-25T12:00:00Z` to restore to a moment in the last 3 days instead.
+5. Decrypt the latest `gs://foto-log-pds-backups/keys/` file over `/pds` (`… | tar -C /pds -xzf -`) for the keys of accounts made since the nightly backup. Every `actors/*/<did>/` folder needs its `key` and `kem_key`.
+6. Blobs aren't in the backup; they're in `gs://foto-log-pds-blobs`. Before starting the PDS, set up the mount as in [Images in Cloud Storage](#images-in-cloud-storage):
    - install gcsfuse;
    - add the fstab line and create `/pds/blocks` and `/pds/blobtmp`;
    - add the `blobs-mount.conf` drop-in, then run `systemctl daemon-reload` and `mount /pds/blocks`.
 
    The VM needs to run as a service account with `roles/storage.objectAdmin` and `roles/storage.legacyBucketReader` on the bucket. On a new VM, also add it to the org policy exception.
-5. Start the PDS. Check that `/xrpc/_health` is ok and that a known image loads through `com.atproto.sync.getBlob`, for example `?did=did:plc:hhecyqmyvil56ejmadyuavc6&cid=bafkreiei5yoixa2smvxprtvqrjoqdyrim4hhj3drymuzuhcfsugik57wdq`, before treating the restore as done.
+7. Start the PDS and `litestream`. Check that `/xrpc/_health` is ok and that a known image loads through `com.atproto.sync.getBlob`, for example `?did=did:plc:hhecyqmyvil56ejmadyuavc6&cid=bafkreiei5yoixa2smvxprtvqrjoqdyrim4hhj3drymuzuhcfsugik57wdq`, before treating the restore as done.
 
 Caddy will get new certificates.
 
@@ -408,3 +465,20 @@ Caddy will get new certificates.
 
 1. **Terms and privacy.** Set `PDS_TERMS_OF_SERVICE_URL` to `https://foto-log.com/terms` and `PDS_PRIVACY_POLICY_URL` to `https://foto-log.com/privacy` once they're live.
 2. **IPv6.** The default subnet isn't dual-stack.
+3. **Regional disk.** Move the boot disk to a regional pd-balanced disk replicated in `us-central1-a` and `us-central1-b`, so a zone outage doesn't take the data with it. About $3/month more (30 GB at twice the zonal price) and 10 to 15 minutes of downtime. Not done yet: it waits for a time Warren picks. See [Moving to a regional disk](#moving-to-a-regional-disk).
+
+### Moving to a regional disk
+
+A regional disk can be a boot disk, but only made from a snapshot, and it attaches to one VM at a time ([Google's docs](https://docs.cloud.google.com/compute/docs/disks/regional-persistent-disk)). The VM stays in `us-central1-a`. If that zone goes down, the disk is force-attached to a new VM in `us-central1-b` (below). Since Litestream, a new VM restored from Cloud Storage is another way back, losing seconds of data; the regional disk makes that faster and keeps the exact disk, but neither is automatic.
+
+The switch, with an owner account (`P=--project=foto-log-app`):
+
+1. Stop things cleanly so the snapshot is consistent: `sudo systemctl stop pds litestream` on the VM, then `gcloud compute instances stop foto-log-pds --zone=us-central1-a $P`. Downtime starts.
+2. Snapshot the disk: `gcloud compute snapshots create foto-log-pds-pre-regional --source-disk=foto-log-pds --source-disk-zone=us-central1-a --storage-location=us-central1 $P`.
+3. Make the regional disk: `gcloud compute disks create foto-log-pds-r --region=us-central1 --replica-zones=us-central1-a,us-central1-b --type=pd-balanced --size=30GB --source-snapshot=foto-log-pds-pre-regional $P` (the snapshot carries the disk's guest OS features, such as UEFI).
+4. Swap the boot disk: `gcloud compute instances detach-disk foto-log-pds --disk=foto-log-pds --zone=us-central1-a $P`, then `gcloud compute instances attach-disk foto-log-pds --disk=foto-log-pds-r --disk-scope=regional --boot --device-name=foto-log-pds --zone=us-central1-a $P`.
+5. Move the snapshot schedule: `gcloud compute disks add-resource-policies foto-log-pds-r --region=us-central1 --resource-policies=foto-log-pds-daily $P`.
+6. `gcloud compute instances start foto-log-pds --zone=us-central1-a $P`. Check `/xrpc/_health`, a known image, `systemctl status litestream pds-keys-backup.timer`, and that the uptime checks recover. Downtime ends.
+7. Keep the old zonal disk (`foto-log-pds`, now detached) and the snapshot for a week as the rollback (stop the VM, swap the disks back), then delete both. Update [Resources](#resources).
+
+If `us-central1-a` goes down after the move: create a VM in `us-central1-b` with the same name, service account, scopes, network tag and Shielded VM settings, booting from `foto-log-pds-r` (`gcloud compute instances attach-disk … --force-attach` if the old VM still holds it), and move the static IP to it. The org policy exception lists the VM by zone, so add `projects/foto-log-app/zones/us-central1-b/instances/foto-log-pds` first (see [Org policy exception](#org-policy-exception)).

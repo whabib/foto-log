@@ -1,0 +1,45 @@
+#!/bin/bash
+# Copy of the repo's infra/pds/pds-backup; installed as /usr/local/sbin/pds-backup. See docs/pds.md.
+# Nightly backup of the PDS: a consistent copy of every SQLite database
+# (sqlite3 .backup), each account's key and kem_key, pds.env, compose.yaml, the Caddyfile and
+# the custom Caddy image's Dockerfile,
+# as one tar encrypted with the passphrase in /root/.pds-backup-passphrase
+# (a copy of Secret Manager's pds-backup-passphrase), uploaded to GCS.
+set -euo pipefail
+BUCKET=gs://foto-log-pds-backups
+SRC=/pds
+KEY=/root/.pds-backup-passphrase
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+WORK=$(mktemp -d /var/tmp/pds-backup.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+OUT="$WORK/out"; mkdir -p "$OUT" "$WORK/stage"
+STAGE="$WORK/stage"
+
+cd "$SRC"
+# Every database, including actors/*/<did>/store.sqlite, copied with SQLite's online backup.
+find . \( -path ./caddy -o -path ./blocks -o -path ./blocks.disk-rollback \) -prune -o -name '*.sqlite' -type f -print | while read -r db; do
+  mkdir -p "$STAGE/$(dirname "$db")"
+  sqlite3 "$db" ".timeout 10000" ".backup '$STAGE/$db'"
+done
+# Each account's signing keys (actors/*/<did>/key and kem_key) are plain files, not SQLite.
+find actors -type f \( -name key -o -name kem_key \) -print | while read -r k; do
+  mkdir -p "$STAGE/$(dirname "$k")" && cp -a "$k" "$STAGE/$k"
+done
+# Blobs live in gs://foto-log-pds-blobs (mounted at /pds/blocks with gcsfuse,
+# versioned), so they are not copied here. Config:
+cp -a pds.env compose.yaml "$STAGE/"
+mkdir -p "$STAGE/caddy/etc/caddy" && cp -a caddy/etc/caddy/Caddyfile "$STAGE/caddy/etc/caddy/"
+[ -d caddy-build ] && cp -a caddy-build "$STAGE/"
+
+FILE="pds-$STAMP.tar.gz.gpg"
+tar -C "$STAGE" -czf - . | gpg --batch --yes --quiet --pinentry-mode loopback \
+  --passphrase-file "$KEY" --symmetric --cipher-algo AES256 -o "$OUT/$FILE"
+# Upload with the JSON API: the VM's service account may only create objects
+# (roles/storage.objectCreator), and gcloud storage cp also wants to read them.
+TOKEN=$(curl -sf -H "Metadata-Flavor: Google" \
+  http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+curl -sf -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+  --data-binary @"$OUT/$FILE" \
+  "https://storage.googleapis.com/upload/storage/v1/b/${BUCKET#gs://}/o?uploadType=media&ifGenerationMatch=0&name=daily%2F$FILE"
+echo "pds-backup: uploaded $BUCKET/daily/$FILE ($(stat -c %s "$OUT/$FILE") bytes)"
