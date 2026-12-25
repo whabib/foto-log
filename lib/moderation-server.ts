@@ -297,20 +297,31 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
   const saved = savedRaw !== null && /^\d+$/.test(savedRaw) ? Number(savedRaw) : null;
   const read = await readStream(saved);
   const db = await getDb();
-  if (read.outdated || read.reset) {
-    // Part of the history since the cursor is gone: look everyone up again.
-    // Before the cursor moves on, so a failure here comes back next run.
-    await db.update(member).set({ labelsCheckedAt: null, labelsLookupAfter: null });
-  }
+  // Part of the history since the cursor is gone: look everyone up again.
+  // Before the cursor moves on, so a failure here comes back next run.
+  const lookUpAgain = { labelsCheckedAt: null, labelsLookupAfter: null };
+  if (read.outdated) await db.update(member).set(lookUpAgain);
   if (read.reset) {
     // The saved cursor means nothing in the new numbering. Without one, the
     // next run starts from now, and the lookups fill in what came before.
-    await db.delete(appState).where(eq(appState.key, CURSOR_KEY));
+    // The cursor goes first, so a lookup already under way either finishes
+    // before this or can't save (saveLookup).
+    await db.transaction(async (tx) => {
+      await tx.delete(appState).where(eq(appState.key, CURSOR_KEY));
+      // The labeler may have gone back to an older copy of its data, with
+      // labels active again that were lifted since. The rows stay, so their
+      // subjects are looked up, but any label now replaces them.
+      await tx
+        .update(moderationLabel)
+        .set({ cts: new Date(0) })
+        .where(and(eq(moderationLabel.src, BSKY_MODERATION_DID), eq(moderationLabel.neg, true)));
+      await tx.update(member).set(lookUpAgain);
+    });
     read.cursor = null;
   } else if (read.cursor !== null && read.cursor !== saved) await writeState(CURSOR_KEY, String(read.cursor));
   let looked = 0;
   let lookupsFailed = 0;
-  if (read.cursor !== null) ({ looked, failed: lookupsFailed } = await lookUpPending(Date.now() + LOOKUP_MS));
+  if (read.cursor !== null) ({ looked, failed: lookupsFailed } = await lookUpPending(Date.now() + LOOKUP_MS, read.cursor));
   const [{ n }] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(member)
@@ -324,7 +335,7 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
  * the rest of the run, so one can't hold up the others, and logged as an
  * ERROR the label alert matches.
  */
-async function lookUpPending(deadline: number): Promise<{ looked: number; failed: number }> {
+async function lookUpPending(deadline: number, since: number): Promise<{ looked: number; failed: number }> {
   const db = await getDb();
   let looked = 0;
   const failed: string[] = [];
@@ -346,8 +357,8 @@ async function lookUpPending(deadline: number): Promise<{ looked: number; failed
     for (const { did, after } of batch) {
       if (Date.now() >= deadline) break;
       try {
-        if (await lookUpLabels(did, deadline, after)) {
-          await db.update(member).set({ labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true }).where(eq(member.did, did));
+        if (await lookUpLabels(did, deadline, after, since)) {
+          await saveLookup(did, since, { labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true });
           looked++;
         }
       } catch (err) {
@@ -368,7 +379,8 @@ async function lookUpPending(deadline: number): Promise<{ looked: number; failed
  */
 export async function checkNewMemberLabels(did: string): Promise<void> {
   try {
-    if ((await readState(CURSOR_KEY)) === null) return;
+    const cursor = await readState(CURSOR_KEY);
+    if (cursor === null) return;
     const db = await getDb();
     const [row] = await db
       .select({ backfilledAt: member.backfilledAt, after: member.labelsLookupAfter })
@@ -376,8 +388,8 @@ export async function checkNewMemberLabels(did: string): Promise<void> {
       .where(and(eq(member.did, did), isNull(member.labelsCheckedAt)))
       .limit(1);
     if (!row?.backfilledAt) return;
-    if (await lookUpLabels(did, Date.now() + LOOKUP_MS, row.after)) {
-      await db.update(member).set({ labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true }).where(eq(member.did, did));
+    if (await lookUpLabels(did, Date.now() + LOOKUP_MS, row.after, Number(cursor))) {
+      await saveLookup(did, Number(cursor), { labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true });
     }
   } catch (err) {
     log.warn("Couldn't look up a new member's moderation labels; the index run will", { did, err });
@@ -443,13 +455,29 @@ async function queryLabels(subjects: string[], deadline: number): Promise<Label[
 class LookupDeadline extends Error {}
 
 /**
+ * Saves a lookup's progress or result, unless the label stream started its
+ * numbering over since it began (the cursor is gone, or lower): every member
+ * is to be looked up again then. Holds the cursor row, so catchUpLabels's
+ * reset waits for this and then undoes it.
+ */
+async function saveLookup(did: string, since: number, set: Partial<typeof member.$inferInsert>): Promise<void> {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({ value: appState.value }).from(appState).where(eq(appState.key, CURSOR_KEY)).for("share");
+    if (!row || Number(row.value) < since) throw new Error("The label stream started over during this lookup");
+    await tx.update(member).set(set).where(eq(member.did, did));
+  });
+}
+
+/**
  * Looks up the current labels on a member's account and photos, from
  * just past subject `after`, and saves them. Labels saved before the lookup that
  * it no longer returns are negated, so this also catches up on removals the
  * stream missed. Saves its progress after each batch; returns true once
- * every subject is done, false if `deadline` came first.
+ * every subject is done, false if `deadline` came first. `since` is the
+ * stream's cursor when the lookup started.
  */
-export async function lookUpLabels(did: string, deadline: number, after: string | null): Promise<boolean> {
+export async function lookUpLabels(did: string, deadline: number, after: string | null, since: number): Promise<boolean> {
   const subjects = (await subjectsFor(did)).filter((s) => after === null || s > after);
   const db = await getDb();
   for (let i = 0; i < subjects.length; i += QUERY_BATCH) {
@@ -491,7 +519,7 @@ export async function lookUpLabels(did: string, deadline: number, after: string 
           ),
         );
     }
-    await db.update(member).set({ labelsLookupAfter: batch[batch.length - 1] }).where(eq(member.did, did));
+    await saveLookup(did, since, { labelsLookupAfter: batch[batch.length - 1] });
   }
   return true;
 }
