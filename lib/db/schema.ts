@@ -544,6 +544,16 @@ export const hiddenMember = pgView("hidden_member", { did: text("did").notNull()
   SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%'`);
 
 /**
+ * Accounts kept off lists (the directories, friend cards): hidden ones, and
+ * members whose moderation labels have never been looked up. Their own
+ * pages still work, asking for the labels live.
+ */
+export const unlistedMember = pgView("unlisted_member", { did: text("did").notNull() }).as(sql`
+  SELECT did FROM hidden_member
+  UNION
+  SELECT did FROM member WHERE NOT labels_looked_up`);
+
+/**
  * Indexed photos with a moderation label that covers or hides them, on the
  * photo's Bluesky post, the photo record, or the account. `hide` is true
  * when the photo is removed rather than covered. Kept out of the home page.

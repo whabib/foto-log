@@ -176,7 +176,7 @@ export async function memberRows(dids: string[]): Promise<FriendRow[]> {
        ORDER BY created_at DESC LIMIT 1
      ) p ON true
      WHERE m.did = ANY($1::text[])
-       AND NOT EXISTS (SELECT 1 FROM hidden_member b WHERE b.did = m.did)`,
+       AND NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = m.did)`,
     [dids],
   );
   return rows.map((r) => {
@@ -436,7 +436,7 @@ export async function friendOf(subject: Actor): Promise<FriendRow[]> {
     .where(
       and(
         eq(friendIndex.subjectDid, subject.did),
-        sql`NOT EXISTS (SELECT 1 FROM hidden_member b WHERE b.did = ${friendIndex.ownerDid})`,
+        sql`NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = ${friendIndex.ownerDid})`,
       ),
     )
     .orderBy(sql`${friendIndex.createdAt} DESC`)

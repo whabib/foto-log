@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/admin-server";
 import { getCurrentUser } from "@/lib/auth";
 import { forgetBlobAccess } from "@/lib/blob-proxy-server";
+import { resolveActor } from "@/lib/identity";
 import { labelSubject } from "@/lib/moderation";
 import { clearOverride, setOverride } from "@/lib/moderation-server";
 import { log } from "@/lib/log";
@@ -32,4 +33,16 @@ export async function changeOverride(subject: string, change: OverrideChange, no
   forgetBlobAccess(parsed.did);
   revalidatePath("/admin/moderation");
   return { ok: true };
+}
+
+/** Admins only: hides an account (by handle or DID) or a record (by at:// URI) that may have no labels. */
+export async function hideSubject(input: string, note = ""): Promise<OverrideResult> {
+  const user = await getCurrentUser();
+  if (!user || !(await isAdmin(user.did))) return { ok: false, message: "Only admins can do that." };
+  const text = typeof input === "string" ? input.trim() : "";
+  if (labelSubject(text)) return changeOverride(text, "hide", note);
+  const handle = text.replace(/^@/, "");
+  const actor = /^[a-z0-9.-]{3,253}$/i.test(handle) ? await resolveActor(handle).catch(() => null) : null;
+  if (!actor) return { ok: false, message: "Enter a handle, a DID, or an at:// address with a DID in it." };
+  return changeOverride(actor.did, "hide", note);
 }

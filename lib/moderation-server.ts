@@ -2,7 +2,7 @@ import "server-only";
 import { decodeFirst } from "cborg";
 import { and, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { cache } from "react";
-import { forgetBlobAccess } from "@/lib/blob-proxy-server";
+import { forgetBlobAccess, isRemovedImage } from "@/lib/blob-proxy-server";
 import { invalidateAccountImages, invalidateImage } from "@/lib/cdn-cache-server";
 import { getDb } from "@/lib/db";
 import { appState, member, moderationLabel, moderationOverride, moderationRemovedImage, photoIndex } from "@/lib/db/schema";
@@ -92,11 +92,12 @@ export async function applyLabels(labels: Label[]): Promise<number> {
  * Records the images of an account's indexed photos (or just `rkey`) that a
  * label or an admin has removed, in moderation_removed_image. Called when a
  * photo is removed and when one is indexed, since a label can come first. A
- * label on another version of the record or post doesn't count.
+ * label on another version of the record or post doesn't count. Returns the
+ * images recorded for the first time.
  */
-export async function recordRemovedImages(did: string, rkey?: string): Promise<void> {
+export async function recordRemovedImages(did: string, rkey?: string): Promise<string[]> {
   const db = await getDb();
-  await db.execute(sql`
+  const { rows } = await db.execute<{ cid: string }>(sql`
     INSERT INTO moderation_removed_image (did, cid, subject)
     SELECT DISTINCT p.did, p.image_cid, r.subject
     FROM photo_index p
@@ -111,13 +112,15 @@ export async function recordRemovedImages(did: string, rkey?: string): Promise<v
       OR (r.subject = 'at://' || p.did || '/app.bsky.feed.post/' || p.post_rkey
           AND (r.cid IS NULL OR p.post_cid IS NULL OR r.cid = p.post_cid))
     WHERE p.did = ${did} ${rkey === undefined ? sql`` : sql`AND p.rkey = ${rkey}`}
-    ON CONFLICT DO NOTHING`);
+    ON CONFLICT DO NOTHING
+    RETURNING cid`);
+  return [...new Set(rows.map((r) => r.cid))];
 }
 
 /**
  * After `subject` (an account, or a photo's post or record) is removed, or
  * shown or followed again: drops its images from this instance's proxy
- * answers and from the CDN, where proxied images are cached for a year. For
+ * answers and from the CDN, where proxied images are cached for a day. For
  * a photo, records its image in moderation_removed_image, so the proxy
  * keeps checking it after the photo is unindexed.
  */
@@ -322,7 +325,8 @@ async function lookUpPending(deadline: number): Promise<{ looked: number; failed
           failed.length > 0 ? notInArray(member.did, failed) : undefined,
         ),
       )
-      .orderBy(member.did)
+      // Random, so members with very large archives can't keep others waiting.
+      .orderBy(sql`random()`)
       .limit(10);
     if (batch.length === 0) break;
     for (const { did, after } of batch) {
@@ -612,12 +616,13 @@ export async function photosModeration(subjects: Subject[]): Promise<Map<string,
 
 /**
  * What to do with each guestbook entry, by its post URI: the labels the
- * AppView sent with it (`appViewLabels`), plus foto-log's saved labels on
- * the entry and its author, with admin overrides applied to all of them.
+ * AppView sent with it (`appViewLabels`) and with its author
+ * (`authorLabels`), plus foto-log's saved labels on the entry (this version
+ * of it, `cid`) and its author, with admin overrides applied to all of them.
  * Throws if it can't be checked.
  */
 export async function entriesModeration(
-  entries: { uri: string; did: string; appViewLabels?: string[] }[],
+  entries: { uri: string; cid: string; did: string; appViewLabels?: string[]; authorLabels?: string[] }[],
 ): Promise<Map<string, Moderation>> {
   const out = new Map<string, Moderation>();
   if (entries.length === 0) return out;
@@ -626,10 +631,41 @@ export async function entriesModeration(
     live: false,
   });
   for (const e of entries) {
-    const fromAppView = (e.appViewLabels ?? []).map((val) => ({ uri: e.uri, val }));
-    out.set(e.uri, pick([...labels, ...fromAppView], overrides, [e.uri, e.did]));
+    const fromAppView = [
+      ...(e.appViewLabels ?? []).map((val) => ({ uri: e.uri, val })),
+      ...(e.authorLabels ?? []).map((val) => ({ uri: e.did, val })),
+    ];
+    out.set(e.uri, pick([...labels, ...fromAppView], overrides, [e.uri, e.did], new Map([[e.uri, e.cid]])));
   }
   return out;
+}
+
+/**
+ * Whether the image proxy must refuse an image. For a member whose labels
+ * were never looked up, asks Bluesky's labeler about the account and the
+ * photos using the image; throws if it can't.
+ */
+export async function isImageBlocked(did: string, cid: string): Promise<boolean> {
+  if (await isRemovedImage(did, cid)) return true;
+  const db = await getDb();
+  const [row] = await db.select({ lookedUp: member.labelsLookedUp }).from(member).where(eq(member.did, did)).limit(1);
+  if (!row || row.lookedUp) return false;
+  const photos = await db
+    .select({ rkey: photoIndex.rkey, cid: photoIndex.cid, postRkey: photoIndex.postRkey, postCid: photoIndex.postCid })
+    .from(photoIndex)
+    .where(and(eq(photoIndex.did, did), eq(photoIndex.imageCid, cid)));
+  // The account on its own too, for images that aren't photos.
+  const moderation = await photosModeration([
+    { did },
+    ...photos.map((p) => ({
+      did,
+      recordUri: `at://${did}/${PHOTO_COLLECTION}/${p.rkey}`,
+      recordCid: p.cid,
+      postUri: p.postRkey ? `at://${did}/app.bsky.feed.post/${p.postRkey}` : null,
+      postCid: p.postCid,
+    })),
+  ]);
+  return [...moderation.values()].some((m) => m.action === "hide");
 }
 
 /** An admin's override: "show" ignores the subject's labels, "hide" hides it. */
@@ -659,6 +695,10 @@ export type ModeratedSubject = {
   photoRkey: string | null;
   /** Active label values. */
   values: string[];
+  /** The active labels, with the version each is about, if it names one. */
+  labels: ActiveLabel[];
+  /** The version foto-log shows now, for a photo's record or post. */
+  currentCid: string | null;
   newest: Date | null;
   override: { action: OverrideAction; by: string; byHandle: string | null; note: string | null; at: Date } | null;
 };
@@ -679,16 +719,17 @@ export async function moderatedSubjects(
   const subjectsSql = sql`
     WITH labeled AS (
       SELECT uri AS subject, subject_did AS did, collection, rkey,
-        array_agg(val ORDER BY val) AS vals, max(cts) AS newest
+        array_agg(val ORDER BY val) AS vals,
+        json_agg(json_build_object('uri', uri, 'val', val, 'cid', cid)) AS labels, max(cts) AS newest
       FROM ${moderationLabel}
       WHERE NOT neg AND (exp IS NULL OR exp > now())
       GROUP BY uri, subject_did, collection, rkey
     ), subjects AS (
-      SELECT subject, did, collection, rkey, vals, newest FROM labeled
+      SELECT subject, did, collection, rkey, vals, labels, newest FROM labeled
       UNION ALL
       SELECT o.subject,
         CASE WHEN o.subject LIKE 'did:%' THEN o.subject ELSE split_part(o.subject, '/', 3) END,
-        NULLIF(split_part(o.subject, '/', 4), ''), NULLIF(split_part(o.subject, '/', 5), ''), NULL, NULL
+        NULLIF(split_part(o.subject, '/', 4), ''), NULLIF(split_part(o.subject, '/', 5), ''), NULL, NULL, NULL
       FROM ${moderationOverride} o
       WHERE NOT EXISTS (SELECT 1 FROM labeled l WHERE l.subject = o.subject)
     ), found AS (
@@ -703,6 +744,8 @@ export async function moderatedSubjects(
       handle: string | null;
       photo_rkey: string | null;
       vals: string[] | null;
+      labels: ActiveLabel[] | null;
+      current_cid: string | null;
       newest: string | Date | null;
       o_action: string | null;
       o_by: string | null;
@@ -715,7 +758,12 @@ export async function moderatedSubjects(
              WHEN s.collection = 'app.bsky.feed.post' THEN (
                SELECT p.rkey FROM ${photoIndex} p WHERE p.did = s.did AND p.post_rkey = s.rkey LIMIT 1)
         END AS photo_rkey,
-        s.vals, s.newest,
+        CASE WHEN s.collection = ${PHOTO_COLLECTION} THEN (
+               SELECT p.cid FROM ${photoIndex} p WHERE p.did = s.did AND p.rkey = s.rkey)
+             WHEN s.collection = 'app.bsky.feed.post' THEN (
+               SELECT p.post_cid FROM ${photoIndex} p WHERE p.did = s.did AND p.post_rkey = s.rkey LIMIT 1)
+        END AS current_cid,
+        s.vals, s.labels, s.newest,
         o.action AS o_action, o.by AS o_by, bm.handle AS o_by_handle, o.note AS o_note, o.at AS o_at
       FROM found s
       LEFT JOIN ${moderationOverride} o ON o.subject = s.subject
@@ -732,6 +780,8 @@ export async function moderatedSubjects(
       handle: r.handle,
       photoRkey: r.photo_rkey,
       values: r.vals ?? [],
+      labels: r.labels ?? [],
+      currentCid: r.current_cid,
       newest: r.newest ? new Date(r.newest) : null,
       override:
         r.o_action && r.o_by && r.o_at

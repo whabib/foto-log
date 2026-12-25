@@ -39,7 +39,7 @@ export async function memberDirectory(
 ): Promise<{ members: DirectoryMember[]; total: number }> {
   const pool = await getPool();
   const visible = `NOT EXISTS (SELECT 1 FROM fotolog_group g WHERE g.did = m.did)
-    AND NOT EXISTS (SELECT 1 FROM hidden_member b WHERE b.did = m.did)`;
+    AND NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = m.did)`;
   const sortName = `lower(coalesce(CASE WHEN m.show_fotolog_name THEN m.fotolog_name END, m.handle, m.did))`;
   const order =
     sort === "recent"

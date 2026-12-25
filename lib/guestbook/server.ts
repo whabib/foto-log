@@ -108,9 +108,14 @@ async function withModeration(
   thread: ThreadReplies,
   pending: GuestbookEntry[],
 ): Promise<{ thread: ThreadReplies; pending: GuestbookEntry[] }> {
+  // Once the AppView has an entry, its copy has the labels and the pending one doesn't.
+  const indexed = new Set(Array.from(allEntries(thread.entries), (e) => e.uri));
+  pending = pending.filter((e) => !indexed.has(e.uri));
   const all = [...allEntries(thread.entries), ...pending];
   if (all.length === 0) return { thread, pending };
-  const moderation = await entriesModeration(all.map((e) => ({ uri: e.uri, did: e.author.did, appViewLabels: e.labels })));
+  const moderation = await entriesModeration(
+    all.map((e) => ({ uri: e.uri, cid: e.cid, did: e.author.did, appViewLabels: e.labels, authorLabels: e.authorLabels })),
+  );
   const removed: string[] = [];
   const apply = (entries: GuestbookEntry[]): GuestbookEntry[] =>
     entries.flatMap((e) => {

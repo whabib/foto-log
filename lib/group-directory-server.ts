@@ -38,7 +38,7 @@ export async function groupDirectory(
   viewerDid: string | null,
 ): Promise<{ groups: DirectoryGroup[]; total: number }> {
   const pool = await getPool();
-  const visible = `NOT EXISTS (SELECT 1 FROM hidden_member b WHERE b.did = g.did)`;
+  const visible = `NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = g.did)`;
   const [{ rows }, { rows: totals }] = await Promise.all([
     pool.query<{
       did: string;

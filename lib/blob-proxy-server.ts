@@ -57,8 +57,8 @@ export async function canServeBlobsOf(did: string): Promise<boolean> {
  * Whether the image shouldn't be served because of moderation: the account
  * is hidden (checked fresh, since canServeBlobsOf's answer is cached for a
  * minute on each instance), the photo is removed now, or it was removed
- * when indexed and still is (moderation_removed_image, which outlives the
- * photo's index row). Not cached: only asked when the CDN misses, which
+ * and has since left the index (moderation_removed_image; an indexed photo
+ * using the image is judged by its current version instead). Not cached: only asked when the CDN misses, which
  * keeps a removal from refilling the CDN after it was invalidated.
  */
 export async function isRemovedImage(did: string, cid: string): Promise<boolean> {
@@ -73,6 +73,7 @@ export async function isRemovedImage(did: string, cid: string): Promise<boolean>
        OR EXISTS (
          SELECT 1 FROM moderation_removed_image r
          WHERE r.did = $1 AND r.cid = $2
+           AND NOT EXISTS (SELECT 1 FROM photo_index p WHERE p.did = r.did AND p.image_cid = r.cid)
            AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = r.subject AND o.action = 'show')
            AND (
              EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = r.subject AND o.action = 'hide')

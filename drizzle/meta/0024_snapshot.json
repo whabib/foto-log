@@ -1,5 +1,5 @@
 {
-  "id": "6f1b77a0-2195-47a8-868e-39b69f73fa7a",
+  "id": "34365467-938c-4270-8747-341671b9f3f0",
   "prevId": "3d98e45d-3bb7-4394-b4f4-789e33fa630a",
   "version": "7",
   "dialect": "postgresql",
@@ -2024,6 +2024,21 @@
       },
       "definition": "\n  SELECT did FROM banned_member\n  UNION\n  SELECT l.subject_did FROM moderation_label l\n  WHERE l.collection IS NULL AND NOT l.neg AND l.val IN ('!hide', '!takedown', '!suspend')\n    AND (l.exp IS NULL OR l.exp > now())\n    AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')\n  UNION\n  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%'",
       "name": "hidden_member",
+      "schema": "public",
+      "isExisting": false,
+      "materialized": false
+    },
+    "public.unlisted_member": {
+      "columns": {
+        "did": {
+          "name": "did",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "definition": "\n  SELECT did FROM hidden_member\n  UNION\n  SELECT did FROM member WHERE NOT labels_looked_up",
+      "name": "unlisted_member",
       "schema": "public",
       "isExisting": false,
       "materialized": false

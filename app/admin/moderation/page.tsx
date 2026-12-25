@@ -7,6 +7,7 @@ import { MODERATION_PAGE_SIZE, moderatedSubjects, type ModeratedSubject } from "
 import { moderationFor } from "@/lib/moderation";
 import { pageParam } from "@/lib/page-param";
 import { memberPath, photoKeyPath } from "@/lib/photos/urls";
+import HideForm from "./HideForm";
 import OverrideActions from "./OverrideActions";
 
 export const metadata: Metadata = { title: "Moderation · Admin · foto-log" };
@@ -37,8 +38,9 @@ function describe(s: ModeratedSubject): { kind: string; href: string | null; lab
 /** What foto-log does with it now, labels and override together. */
 function effect(s: ModeratedSubject): string {
   const m = moderationFor(
-    s.values.map((val) => ({ uri: s.subject, val })),
+    s.labels,
     new Map(s.override ? [[s.subject, s.override.action]] : []),
+    new Map([[s.subject, s.currentCid]]),
   );
   if (m.action === "hide") return s.subject === s.did ? "Fotolog removed" : "Removed";
   if (m.action === "blur") return s.subject === s.did ? "Each photo covered" : "Covered";
@@ -83,6 +85,7 @@ export default async function ModerationPage({ searchParams }: PageProps<"/admin
           </>
         )}
       </form>
+      <HideForm />
       {subjects.length === 0 ? (
         <p className="muted">{search ? "Nothing labeled matches that." : "Nothing is labeled."}</p>
       ) : (

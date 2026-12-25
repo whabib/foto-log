@@ -30,6 +30,8 @@ export type GuestbookEntry = {
   replies: GuestbookEntry[];
   /** Moderation label values the AppView sent with the entry; the page decides what they do (lib/member-page-data.ts). */
   labels?: string[];
+  /** The same for labels on the author's account. */
+  authorLabels?: string[];
   /** Set by the page: a moderation label covers the entry until the reader chooses to see it. */
   covered?: boolean;
 };
@@ -145,15 +147,14 @@ function parseReplies(replies: unknown, hidden: Set<string>, depth: number, pare
     const uri = str(post.uri);
     const cid = str(post.cid);
     if (!uri || !cid || hidden.has(uri)) continue;
-    const labels = (Array.isArray(post.labels) ? post.labels : [])
-      .filter(isObj)
-      .map((l) => str(l.val))
-      .filter((v): v is string => !!v);
     const author = isObj(post.author) ? post.author : {};
     const record = isObj(post.record) ? post.record : {};
     const did = str(author.did);
     const handle = str(author.handle);
     if (!did || !handle) continue;
+    const labels = labelValues(post.labels);
+    // Labels on their profile record come along too; only the account's count.
+    const authorLabels = labelValues(author.labels, did);
     entries.push({
       uri,
       cid,
@@ -169,9 +170,19 @@ function parseReplies(replies: unknown, hidden: Set<string>, depth: number, pare
       ...(parentUri ? { parentUri } : {}),
       replies: parseReplies(reply.replies, hidden, depth + 1, uri),
       ...(labels.length > 0 ? { labels } : {}),
+      ...(authorLabels.length > 0 ? { authorLabels } : {}),
     });
   }
   return sortEntries(entries);
+}
+
+/** The values of the labels on an AppView view, only those about `subject` if given. */
+function labelValues(labels: unknown, subject?: string): string[] {
+  return (Array.isArray(labels) ? labels : [])
+    .filter(isObj)
+    .filter((l) => l.neg !== true && (subject === undefined || l.uri === subject))
+    .map((l) => str(l.val))
+    .filter((v): v is string => !!v);
 }
 
 function sortEntries(entries: GuestbookEntry[]): GuestbookEntry[] {

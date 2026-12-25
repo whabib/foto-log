@@ -65,4 +65,8 @@ CREATE VIEW "public"."hidden_member" AS (
     AND (l.exp IS NULL OR l.exp > now())
     AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
   UNION
-  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%');
+  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%');--> statement-breakpoint
+CREATE VIEW "public"."unlisted_member" AS (
+  SELECT did FROM hidden_member
+  UNION
+  SELECT did FROM member WHERE NOT labels_looked_up);

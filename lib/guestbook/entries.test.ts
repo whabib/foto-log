@@ -52,6 +52,18 @@ describe("parseGuestbook", () => {
     expect(g.entries[1].labels).toEqual(["!hide"]);
   });
 
+  it("keeps labels on the author's account apart from the entry's, without their profile's", () => {
+    const did = "did:plc:u1";
+    const labels = [
+      { uri: did, val: "!takedown" },
+      { uri: `at://${did}/app.bsky.actor.profile/self`, val: "porn" },
+      { uri: did, val: "spam", neg: true },
+    ];
+    const g = parseGuestbook(thread([reply(1, "2026-11-15T09:00:00Z", { author: { did, handle: "u1.test", labels } })]));
+    expect(g.entries[0].authorLabels).toEqual(["!takedown"]);
+    expect(g.entries[0].labels).toBeUndefined();
+  });
+
   it("is closed when a threadgate allows nobody, or the cap is reached", () => {
     expect(parseGuestbook(thread([], { record: { allow: [] } })).closed).toBe(true);
     const g = parseGuestbook(thread([1, 2, 3].map((n) => reply(n, `2026-11-15T0${n}:00:00Z`))), 2);

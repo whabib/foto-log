@@ -6,10 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const canServeBlobsOf = vi.fn();
 const resolveActor = vi.fn();
 const fetchBlobFromPds = vi.fn();
-const isRemovedImage = vi.fn<(did: string, cid: string) => Promise<boolean>>(async () => false);
+const isImageBlocked = vi.fn<(did: string, cid: string) => Promise<boolean>>(async () => false);
 vi.mock("@/lib/blob-proxy-server", () => ({
   canServeBlobsOf: (did: string) => canServeBlobsOf(did),
-  isRemovedImage: (did: string, cid: string) => isRemovedImage(did, cid),
+}));
+vi.mock("@/lib/moderation-server", () => ({
+  isImageBlocked: (did: string, cid: string) => isImageBlocked(did, cid),
 }));
 vi.mock("@/lib/identity", () => ({ resolveActor: (did: string) => resolveActor(did) }));
 vi.mock("@/lib/safe-fetch", () => ({ fetchBlobFromPds: (url: URL) => fetchBlobFromPds(url) }));
@@ -48,7 +50,7 @@ describe("GET /api/blob/[did]/[cid]", () => {
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(JPEG);
     expect(res.headers.get("content-type")).toBe("image/jpeg");
-    expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, s-maxage=86400, immutable");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
     expect(res.headers.get("content-disposition")).toBe("inline");
@@ -84,10 +86,18 @@ describe("GET /api/blob/[did]/[cid]", () => {
   });
 
   it("404s for a photo that moderation removed, without fetching it", async () => {
-    isRemovedImage.mockResolvedValueOnce(true);
+    isImageBlocked.mockResolvedValueOnce(true);
     const res = await get(DID, await cidOf(JPEG));
     expect(res.status).toBe(404);
     expect(fetchBlobFromPds).not.toHaveBeenCalled();
+  });
+
+  it("404s a photo removed while it was being downloaded", async () => {
+    fetchBlobFromPds.mockResolvedValue(new Response(JPEG));
+    isImageBlocked.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const res = await get(DID, await cidOf(JPEG));
+    expect(res.status).toBe(404);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
   });
 
   it("404s when the PDS doesn't have the blob", async () => {
