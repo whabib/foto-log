@@ -22,7 +22,7 @@ export function parseHideTarget(input: string): HideTarget | null {
 
   const at = /^at:\/\/([^/?#\s]+)(?:\/([a-z][a-z0-9.-]+)\/([^/?#\s]+))?\/?$/i.exec(text);
   if (at) {
-    const actor = parseActorParam(at[1]);
+    const actor = parseActor(at[1]);
     if (!actor) return null;
     if (!at[2]) return { kind: "account", actor };
     return isValidRecordKey(at[3]) ? { kind: "record", actor, collection: at[2], rkey: at[3], photoLink: false } : null;
@@ -43,8 +43,13 @@ export function parseHideTarget(input: string): HideTarget | null {
   }
 
   // An account. Fotolog names count with or without the @ here.
-  const actor = parseActorParam(text) ?? parseActorParam(`@${text}`);
+  const actor = parseActor(text) ?? parseActor(`@${text}`);
   return actor ? { kind: "account", actor } : null;
+}
+
+/** An account as typed, not from a link: a did:web can hold a percent escape of its own, which parseActorParam would decode. */
+function parseActor(text: string): string | null {
+  return parseActorParam(encodeURIComponent(text));
 }
 
 /** /@name, or /@name/2026-12-21 (a day's first photo) or /@name/2026-12-21-02. */

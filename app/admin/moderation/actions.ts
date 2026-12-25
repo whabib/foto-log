@@ -53,7 +53,7 @@ export async function hideSubject(input: string, note = ""): Promise<OverrideRes
   if (!found) return { ok: false, message: "We couldn't find that account." };
   if (target.kind === "account") return changeOverride(found.did, "hide", note);
   const uri = `at://${found.did}/${target.collection}/${target.rkey}`;
-  if (target.photoLink && found.actor && !(await fetchPhoto(found.actor, target.rkey))) {
+  if (target.photoLink && !(found.actor && (await fetchPhoto(found.actor, target.rkey)))) {
     return { ok: false, message: `We couldn't find that photo. To hide it anyway, use ${uri}` };
   }
   return changeOverride(uri, "hide", note);

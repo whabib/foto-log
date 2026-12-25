@@ -32,6 +32,13 @@ describe("parseHideTarget", () => {
     expect(parseHideTarget(`at://${DID}/com.foto-log.photo/2026-12-21-01`)).toEqual(photo(DID, "2026-12-21-01", false));
   });
 
+  it("keeps a did:web's own percent escape", () => {
+    const did = "did:web:example.com%3A8443";
+    expect(parseHideTarget(did)).toEqual({ kind: "account", actor: did });
+    expect(parseHideTarget(`at://${did}/com.foto-log.photo/2026-12-21-01`)).toEqual(photo(did, "2026-12-21-01", false));
+    expect(parseHideTarget(`https://foto-log.com/${encodeURIComponent(did)}`)).toEqual({ kind: "account", actor: did });
+  });
+
   it("doesn't take a fotolog's other pages, or other sites, for the fotolog", () => {
     for (const text of [
       "https://foto-log.com/@warren_eurosky/friends",
