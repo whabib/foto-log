@@ -10,6 +10,10 @@ Everything is in GCP project `foto-log-app` (billing: Pointless Enterprises), re
 | Runtime service account | `foto-log-web@foto-log-app.iam.gserviceaccount.com`: `roles/cloudsql.client` on the project, plus `roles/secretmanager.secretAccessor` on the secrets below only |
 | Artifact Registry (Docker) | `us-central1-docker.pkg.dev/foto-log-app/foto-log`, image `web`. Deploy, preview and scan images (`scan-*` tags) all go here. Cleanup policies (set by hand, see below) delete versions older than a day except the 25 most recent, so a rollback target is always still there. |
 
+### Response headers
+
+`next.config.ts` adds these to every response: `X-Robots-Tag` (no search engines or AI crawlers), `Strict-Transport-Security` (a year, this host only, not subdomains or the preload list), `X-Frame-Options: DENY` with `Content-Security-Policy: frame-ancestors 'none'` (no other site can frame foto-log), `X-Content-Type-Options: nosniff` and `Referrer-Policy`. The policy doesn't limit scripts or images. With HSTS, a broken certificate can't be clicked past, so keep `foto-log-cert` valid.
+
 ### Artifact Registry cleanup
 
 The policies are in `infra/artifact-registry/cleanup-policy.json`: a Delete rule for any version (tagged or not) older than 1 day, and a Keep rule for the 25 most recent versions. Keep wins over Delete. A Keep rule by itself deletes nothing, so both are needed. Until Nov 2026 only the Keep rule was set, and the repo grew to about 390 versions. Cleanup runs about once a day. To apply or change them:

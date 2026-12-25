@@ -88,7 +88,7 @@ Branding, used by the sign-in and account pages and by the emails the PDS sends 
 
 The emails use the one logo for both the header logo and the small footer mark. If `public/fotolog-logo.png` moves, update `PDS_LOGO_URL`.
 
-The terms and privacy pages are at https://foto-log.com/terms and https://foto-log.com/privacy (written in `content/terms.md` and `content/privacy.md`); `PDS_TERMS_OF_SERVICE_URL` and `PDS_PRIVACY_POLICY_URL` aren't set to them yet. Caddy's ACME email is `abuse@foto-log.com`.
+The terms and privacy pages are at https://foto-log.com/terms and https://foto-log.com/privacy (written in `content/terms.md` and `content/privacy.md`), which `PDS_TERMS_OF_SERVICE_URL` and `PDS_PRIVACY_POLICY_URL` are set to (2026-12-25). Apps show them from `com.atproto.server.describeServer`. Caddy's ACME email is `abuse@foto-log.com`.
 
 After editing: `sudo systemctl restart pds`.
 
@@ -406,5 +406,4 @@ Caddy will get new certificates.
 
 ## Still to do
 
-1. **Terms and privacy.** Set `PDS_TERMS_OF_SERVICE_URL` to `https://foto-log.com/terms` and `PDS_PRIVACY_POLICY_URL` to `https://foto-log.com/privacy` once they're live.
-2. **IPv6.** The default subnet isn't dual-stack.
+1. **IPv6.** The default subnet isn't dual-stack.
