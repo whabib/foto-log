@@ -205,7 +205,8 @@ export async function photoOfTheDay(): Promise<(IndexedPhoto & { name: string | 
     ) top
     JOIN ${photoIndex} p ON p.did = top.member_did AND p.rkey = top.photo_rkey
     JOIN ${member} m ON m.did = p.did
-    WHERE NOT EXISTS (SELECT 1 FROM ${bannedMember} b WHERE b.did = p.did)
+    WHERE NOT EXISTS (SELECT 1 FROM hidden_member h WHERE h.did = p.did)
+      AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = p.did AND f.rkey = p.rkey)
     ORDER BY top.views DESC, p.created_at DESC
     LIMIT 1`);
   return rows[0] ? toIndexed(rows[0]) : null;
@@ -238,10 +239,11 @@ export async function mostViewedFotologs(
       FROM ${photoIndex} p
       JOIN ${member} m ON m.did = p.did
       WHERE p.did = top.member_did AND p.created_at <= now() + interval '5 minutes'
+        AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = p.did AND f.rkey = p.rkey)
       ORDER BY p.created_at DESC
       LIMIT 1
     ) newest ON TRUE
-    WHERE NOT EXISTS (SELECT 1 FROM ${bannedMember} b WHERE b.did = top.member_did)
+    WHERE NOT EXISTS (SELECT 1 FROM hidden_member h WHERE h.did = top.member_did)
     ORDER BY top.recent DESC, top.total DESC, newest.created_at DESC
     LIMIT ${limit}`);
   return rows.map(toIndexed);

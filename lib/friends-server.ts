@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, lt, sql } from "drizzle-orm";
 import type { CurrentUser } from "@/lib/auth";
 import { getDb, getPool, withLock } from "@/lib/db";
-import { bannedMember, friendIndex, member } from "@/lib/db/schema";
+import { friendIndex, member } from "@/lib/db/schema";
 import {
   FRIEND_CARDS,
   FRIEND_COLLECTION,
@@ -172,10 +172,11 @@ export async function memberRows(dids: string[]): Promise<FriendRow[]> {
      LEFT JOIN LATERAL (
        SELECT rkey, image_cid, alt, created_at FROM photo_index
        WHERE did = m.did AND created_at <= now() + interval '5 minutes'
+         AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = photo_index.did AND f.rkey = photo_index.rkey)
        ORDER BY created_at DESC LIMIT 1
      ) p ON true
      WHERE m.did = ANY($1::text[])
-       AND NOT EXISTS (SELECT 1 FROM banned_member b WHERE b.did = m.did)`,
+       AND NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = m.did)`,
     [dids],
   );
   return rows.map((r) => {
@@ -435,7 +436,7 @@ export async function friendOf(subject: Actor): Promise<FriendRow[]> {
     .where(
       and(
         eq(friendIndex.subjectDid, subject.did),
-        sql`NOT EXISTS (SELECT 1 FROM ${bannedMember} b WHERE b.did = ${friendIndex.ownerDid})`,
+        sql`NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = ${friendIndex.ownerDid})`,
       ),
     )
     .orderBy(sql`${friendIndex.createdAt} DESC`)

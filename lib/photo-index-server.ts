@@ -1,8 +1,9 @@
 import "server-only";
 import { isValidRecordKey } from "@atproto/syntax";
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
+import { invalidateImage } from "@/lib/cdn-cache-server";
 import { getDb, withTryLock } from "@/lib/db";
-import { appState, bannedMember, deletedPost, member, photoIndex } from "@/lib/db/schema";
+import { appState, deletedPost, member, photoIndex } from "@/lib/db/schema";
 import { friendEntryFromRecord } from "@/lib/friends";
 import { backfillFriends, indexFriend, unindexFriend } from "@/lib/friends-server";
 import { resolveActor } from "@/lib/identity";
@@ -20,6 +21,7 @@ import {
 import { assertValidPhotoRecord, type PhotoRecord } from "@/lib/photo-record";
 import { deletePhotoAfterPost, scanPhotos } from "@/lib/photos/server";
 import { pruneViewTokens } from "@/lib/views-server";
+import { catchUpLabels, checkNewMemberLabels, type LabelCatchUp, MAX_LABEL_LAG_MS, recordRemovedImages } from "@/lib/moderation-server";
 import { photoCreatedOnJetstream } from "@/lib/notify/producers-server";
 import { log } from "@/lib/log";
 
@@ -38,16 +40,48 @@ export async function indexPhoto(did: string, rkey: string, cid: string, record:
   const caption = record.caption ?? null;
   const createdAt = new Date(record.createdAt);
   const postRkey = postRkeyIn(did, record);
+  const postCid = postRkey ? record.post.cid : null;
   // indexed_at is the database's clock, which backfill reconciliation compares against.
-  await db.execute(sql`
-    INSERT INTO ${photoIndex} (did, rkey, cid, image_cid, alt, caption, upload_date, created_at, indexed_at, post_rkey)
-    SELECT ${did}, ${rkey}, ${cid}, ${imageCid}, ${alt}, ${caption}, ${record.uploadDate}, ${createdAt}, now(), ${postRkey}
+  const { rows } = await db.execute<{ known: boolean }>(sql`
+    WITH old AS (SELECT post_rkey FROM ${photoIndex} WHERE did = ${did} AND rkey = ${rkey})
+    INSERT INTO ${photoIndex} (did, rkey, cid, image_cid, alt, caption, upload_date, created_at, indexed_at, post_rkey, post_cid)
+    SELECT ${did}, ${rkey}, ${cid}, ${imageCid}, ${alt}, ${caption}, ${record.uploadDate}, ${createdAt}, now(), ${postRkey}, ${postCid}
     WHERE EXISTS (SELECT 1 FROM ${member} WHERE ${member.did} = ${did} FOR SHARE)
       AND NOT EXISTS (SELECT 1 FROM ${deletedPost} WHERE ${deletedPost.did} = ${did} AND ${deletedPost.rkey} = ${postRkey})
     ON CONFLICT (did, rkey) DO UPDATE SET
       cid = excluded.cid, image_cid = excluded.image_cid, alt = excluded.alt, caption = excluded.caption,
       upload_date = excluded.upload_date, created_at = excluded.created_at, indexed_at = excluded.indexed_at,
-      post_rkey = excluded.post_rkey`);
+      post_rkey = excluded.post_rkey, post_cid = excluded.post_cid
+    RETURNING EXISTS (SELECT 1 FROM old WHERE old.post_rkey IS NOT DISTINCT FROM ${postRkey}) AS known`);
+  if (rows.length === 0) return;
+  // A new subject: labels it got before the member's lookup weren't saved.
+  if (!rows[0].known) await recheckLabelsIfOlder(did, (postRkey && tidTime(postRkey)) || createdAt);
+  // Removed before it was indexed, so its image couldn't be invalidated then.
+  for (const image of await recordRemovedImages(did, rkey)) await invalidateImage(did, image);
+}
+
+/**
+ * Has the next index run look up a member's labels again if a photo indexed
+ * now was posted (`at`) before their last lookup, or before one that's
+ * under way: that lookup didn't ask about it, and the stream may have sent
+ * its labels before they were a member. Photos posted since are covered by
+ * the stream. Until then their photos stay out of lists.
+ */
+async function recheckLabelsIfOlder(did: string, at: Date): Promise<void> {
+  const db = await getDb();
+  await db.execute(sql`
+    UPDATE ${member} SET labels_checked_at = NULL, labels_lookup_after = NULL, labels_looked_up = false
+    WHERE did = ${did} AND (labels_checked_at IS NOT NULL OR labels_lookup_after IS NOT NULL)
+      AND ${at} < COALESCE(labels_checked_at, now() - interval '1 hour')`);
+}
+
+/** When a post was made, from its record key (a TID: microseconds in sortable base 32), or null if it isn't one. */
+export function tidTime(rkey: string): Date | null {
+  if (!/^[2-7a-j][2-7a-z]{12}$/.test(rkey)) return null;
+  // The last two characters are a clock ID; the rest is the time.
+  let us = 0;
+  for (const c of rkey.slice(0, 11)) us = us * 32 + "234567abcdefghijklmnopqrstuvwxyz".indexOf(c);
+  return new Date(us / 1000);
 }
 
 /** The rkey of the photo's Bluesky post, when it's in the photo's own repo. */
@@ -191,7 +225,9 @@ export async function backfillOnSignIn(did: string): Promise<void> {
     if (!row || row.at) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      backfillMember(did).catch((err) => log.warn("Sign-in backfill failed; the indexer will retry", { did, err })),
+      backfillMember(did)
+        .then(() => checkNewMemberLabels(did))
+        .catch((err) => log.warn("Sign-in backfill failed; the indexer will retry", { did, err })),
       new Promise((resolve) => {
         timer = setTimeout(resolve, SIGN_IN_BACKFILL_MS);
       }),
@@ -235,7 +271,8 @@ export async function recentPhotos(limit: number): Promise<(IndexedPhoto & { nam
       FROM ${photoIndex} p
       JOIN ${member} m ON m.did = p.did
       WHERE p.created_at <= now() + interval '5 minutes'
-        AND NOT EXISTS (SELECT 1 FROM ${bannedMember} b WHERE b.did = p.did)
+        AND NOT EXISTS (SELECT 1 FROM hidden_member h WHERE h.did = p.did)
+        AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = p.did AND f.rkey = p.rkey)
       ORDER BY p.did, p.created_at DESC
     ) latest
     ORDER BY created_at DESC
@@ -528,17 +565,36 @@ async function backfillPending(): Promise<{ backfilled: number; refreshed: numbe
 /**
  * One run of the indexer: Jetstream catch-up, then deleting photos whose
  * Bluesky posts were deleted, then a few pending member backfills (or one
- * refresh of a member backfilled long ago) and Friends/Favorites list backfills. Returns null if another
- * instance is already running it.
+ * refresh of a member backfilled long ago) and Friends/Favorites list backfills, then moderation labels
+ * from Bluesky's label stream. Returns null if another instance is already running it.
  */
-export async function indexTick(): Promise<
-  { catchUp: CatchUpResult; postDeletes: number; backfilled: number; refreshed: number; friendLists: number } | null
-> {
+export async function indexTick(): Promise<{
+  catchUp: CatchUpResult;
+  postDeletes: number;
+  backfilled: number;
+  refreshed: number;
+  friendLists: number;
+  labels: LabelCatchUp | null;
+} | null> {
   return withTryLock("photo-index-tick", async () => {
     const result = await catchUp();
     const postDeletes = await deletePhotosOfDeletedPosts();
     const { backfilled, refreshed, friendLists } = await backfillPending();
     await pruneViewTokens();
-    return { catchUp: result, postDeletes, backfilled, refreshed, friendLists };
+    // Labels are on their own stream; a failure there mustn't fail the photo index.
+    // Both failures below are ERRORs that the "moderation labels" alert policy matches (infra/monitoring).
+    let labels: LabelCatchUp | null = null;
+    try {
+      labels = await catchUpLabels();
+      const lagMs = labels.newest ? Date.now() - labels.newest.getTime() : null;
+      if (labels.stoppedBy === "error") {
+        log.error("Moderation labels: catch-up failed", { labels });
+      } else if (lagMs !== null && lagMs > MAX_LABEL_LAG_MS) {
+        log.error("Moderation labels: the stream is behind", { labels, lagSeconds: Math.round(lagMs / 1000) });
+      }
+    } catch (err) {
+      log.error("Moderation labels: catch-up failed", { err });
+    }
+    return { catchUp: result, postDeletes, backfilled, refreshed, friendLists, labels };
   });
 }

@@ -1,4 +1,6 @@
-import { boolean, foreignKey, index, integer, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, foreignKey, index, integer, pgTable, pgView, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { HIDE_VALUES, IGNORED_VALUES } from "@/lib/moderation";
 
 /** In-progress OAuth authorizations. Values are encrypted; rows expire after an hour. */
 export const oauthState = pgTable(
@@ -73,6 +75,16 @@ export const member = pgTable("member", {
   avatarAsOf: timestamp("avatar_as_of", { withTimezone: true }),
   /** When the member's Friends/Favorites list was last copied into friend_index; null until then. */
   friendsIndexedAt: timestamp("friends_indexed_at", { withTimezone: true }),
+  /**
+   * When the member's existing moderation labels were last looked up with
+   * queryLabels (after their photos are indexed); null until then, or after
+   * the label stream lost history and every member needs a fresh look.
+   */
+  labelsCheckedAt: timestamp("labels_checked_at", { withTimezone: true }),
+  /** The last subject an unfinished label lookup finished (subjects are looked up in sorted order), where the next run resumes. */
+  labelsLookupAfter: text("labels_lookup_after"),
+  /** Whether their labels were ever looked up. Until then flagged_photo keeps their photos out of lists. Stays true when labels_checked_at is reset. */
+  labelsLookedUp: boolean("labels_looked_up").notNull().default(false),
 });
 
 /**
@@ -114,6 +126,8 @@ export const photoIndex = pgTable(
     indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
     /** The rkey of the photo's Bluesky post in the same repo, so deleting the post can delete the photo. */
     postRkey: text("post_rkey"),
+    /** That post's CID (the record's strong ref), so a moderation label on one version of the post isn't applied to another. */
+    postCid: text("post_cid"),
   },
   (t) => [
     primaryKey({ columns: [t.did, t.rkey] }),
@@ -454,3 +468,117 @@ export const notificationSent = pgTable(
     index("notification_sent_sent_at_idx").on(t.sentAt),
   ],
 );
+
+/**
+ * Active moderation labels on members' accounts and records (issue #8),
+ * from Bluesky's moderation service's label stream. `uri` is the subject:
+ * a DID for the account, or an at:// URI; `subject_did`, `collection` and
+ * `rkey` split it, so a photo's labels can be found from its post. A
+ * negation is kept as a row with `neg` set, so an older label arriving
+ * later (a replay or a lookup) can't bring it back: a row only changes for
+ * a label with a newer `cts`. Expired and negated labels don't count.
+ */
+export const moderationLabel = pgTable(
+  "moderation_label",
+  {
+    src: text("src").notNull(),
+    uri: text("uri").notNull(),
+    val: text("val").notNull(),
+    neg: boolean("neg").notNull().default(false),
+    /** The version of the record the label is about, when the labeler named one; null means every version. */
+    cid: text("cid"),
+    subjectDid: text("subject_did").notNull(),
+    collection: text("collection"),
+    rkey: text("rkey"),
+    cts: timestamp("cts", { withTimezone: true }).notNull(),
+    exp: timestamp("exp", { withTimezone: true }),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.src, t.uri, t.val] }), index("moderation_label_subject_idx").on(t.subjectDid, t.rkey)],
+);
+
+/**
+ * Images of photos that were removed (by a label or an admin), kept apart
+ * from photo_index so the image proxy keeps refusing them after the photo
+ * is unindexed. `subject` is what was removed; showing it again deletes
+ * its rows.
+ */
+export const moderationRemovedImage = pgTable(
+  "moderation_removed_image",
+  {
+    did: text("did").notNull(),
+    cid: text("cid").notNull(),
+    subject: text("subject").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.cid, t.subject] }), index("moderation_removed_image_subject_idx").on(t.subject)],
+);
+
+/**
+ * An admin's decision on a label subject (a DID or at:// URI), from
+ * /admin/moderation: "show" ignores its labels, "hide" hides it.
+ */
+export const moderationOverride = pgTable("moderation_override", {
+  subject: text("subject").primaryKey(),
+  action: text("action").notNull(),
+  by: text("by").notNull(),
+  note: text("note"),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+const valueList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v.replace(/'/g, "''")}'`).join(", "));
+
+/**
+ * Accounts whose fotolog is gone from foto-log's pages and lists: banned by
+ * an admin, or hidden by a moderation label on the account (unless an
+ * admin chose to show it), or hidden by an admin.
+ */
+export const hiddenMember = pgView("hidden_member", { did: text("did").notNull() }).as(sql`
+  SELECT did FROM banned_member
+  UNION
+  SELECT l.subject_did FROM moderation_label l
+  WHERE l.collection IS NULL AND NOT l.neg AND l.val IN (${valueList(HIDE_VALUES)})
+    AND (l.exp IS NULL OR l.exp > now())
+    AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
+  UNION
+  SELECT subject FROM moderation_override WHERE action = 'hide' AND subject LIKE 'did:%'`);
+
+/**
+ * Accounts kept off lists (the directories, friend cards): hidden ones, and
+ * members whose moderation labels have never been looked up. Their own
+ * pages still work, asking for the labels live.
+ */
+export const unlistedMember = pgView("unlisted_member", { did: text("did").notNull() }).as(sql`
+  SELECT did FROM hidden_member
+  UNION
+  SELECT did FROM member WHERE NOT labels_looked_up`);
+
+/**
+ * Indexed photos with a moderation label that covers or hides them, on the
+ * photo's Bluesky post, the photo record, or the account. `hide` is true
+ * when the photo is removed rather than covered. Kept out of the home page.
+ */
+export const flaggedPhoto = pgView("flagged_photo", {
+  did: text("did").notNull(),
+  rkey: text("rkey").notNull(),
+  hide: boolean("hide").notNull(),
+}).as(sql`
+  SELECT p.did, p.rkey, bool_or(f.hide) AS hide
+  FROM photo_index p
+  JOIN (
+    SELECT l.subject_did, l.collection, l.rkey, l.cid, l.val IN (${valueList(HIDE_VALUES)}) AS hide
+    FROM moderation_label l
+    WHERE NOT l.neg AND (l.exp IS NULL OR l.exp > now()) AND l.val NOT IN (${valueList(IGNORED_VALUES)})
+      AND NOT EXISTS (SELECT 1 FROM moderation_override o WHERE o.subject = l.uri AND o.action = 'show')
+    UNION ALL
+    SELECT split_part(o.subject, '/', 3), split_part(o.subject, '/', 4), split_part(o.subject, '/', 5), NULL, true
+    FROM moderation_override o WHERE o.action = 'hide' AND o.subject LIKE 'at://%'
+    UNION ALL
+    SELECT m.did, NULL, NULL, NULL, false FROM member m WHERE NOT m.labels_looked_up
+  ) f ON f.subject_did = p.did AND (
+    f.collection IS NULL
+    OR (f.collection = 'app.bsky.feed.post' AND f.rkey = p.post_rkey
+        AND (f.cid IS NULL OR p.post_cid IS NULL OR f.cid = p.post_cid))
+    OR (f.collection = 'com.foto-log.photo' AND f.rkey = p.rkey AND (f.cid IS NULL OR f.cid = p.cid))
+  )
+  GROUP BY p.did, p.rkey`);

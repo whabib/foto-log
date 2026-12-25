@@ -7,6 +7,7 @@ import { TtlCache } from "@/lib/ttl-cache";
 import {
   allowRules,
   applyGate,
+  allEntries,
   buildGuestbook,
   DEFAULT_GUESTBOOK_CAP,
   EMPTY_GUESTBOOK,
@@ -21,6 +22,7 @@ import {
   type WhoCanSignChoice,
 } from "./entries";
 import { appViewUrl } from "@/lib/appview";
+import { entriesModeration } from "@/lib/moderation-server";
 import { log } from "@/lib/log";
 import { guestbookReplied, guestbookSigned } from "@/lib/notify/producers-server";
 import { shownAvatar } from "@/lib/shown-profile-server";
@@ -84,11 +86,49 @@ export async function getGuestbook(
   }
   const gate = gates.get(postUri)?.value;
   if (gate) thread = applyGate(thread, gate);
-  const guestbook = buildGuestbook(thread, pending.get(postUri)?.value);
+  // Moderated before counting, so removed entries don't fill the guestbook
+  // or close it, and can't be replied to.
+  const { thread: moderated, pending: pendingShown } = await withModeration(thread, pending.get(postUri)?.value ?? []);
+  const guestbook = buildGuestbook(moderated, pendingShown);
   if (guestbook.count >= DEFAULT_GUESTBOOK_CAP && !guestbook.gated && !closeAttempts.get(postUri)) {
     void tryClose(target);
   }
   return guestbook;
+}
+
+/**
+ * Applies moderation to a thread's entries and pending ones: the labels the
+ * AppView sent with each, plus foto-log's saved labels on the entry and its
+ * author, with admin overrides on top. A removed entry is dropped with its
+ * replies (and its URI kept as hidden, so a pending copy doesn't come
+ * back), and a covered one is marked. Throws if moderation can't be
+ * checked.
+ */
+async function withModeration(
+  thread: ThreadReplies,
+  pending: GuestbookEntry[],
+): Promise<{ thread: ThreadReplies; pending: GuestbookEntry[] }> {
+  // Once the AppView has an entry, its copy has the labels and the pending one doesn't.
+  const indexed = new Set(Array.from(allEntries(thread.entries), (e) => e.uri));
+  pending = pending.filter((e) => !indexed.has(e.uri));
+  const all = [...allEntries(thread.entries), ...pending];
+  if (all.length === 0) return { thread, pending };
+  const moderation = await entriesModeration(
+    all.map((e) => ({ uri: e.uri, cid: e.cid, did: e.author.did, appViewLabels: e.labels, authorLabels: e.authorLabels })),
+  );
+  const removed: string[] = [];
+  const apply = (entries: GuestbookEntry[]): GuestbookEntry[] =>
+    entries.flatMap((e) => {
+      const action = moderation.get(e.uri)?.action ?? "none";
+      if (action === "hide") {
+        removed.push(e.uri);
+        return [];
+      }
+      return [{ ...e, covered: action === "blur", replies: apply(e.replies) }];
+    });
+  const entries = apply(thread.entries);
+  const shownPending = apply(pending);
+  return { thread: { ...thread, entries, hidden: [...thread.hidden, ...removed] }, pending: shownPending };
 }
 
 export class GuestbookError extends Error {

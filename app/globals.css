@@ -2684,3 +2684,81 @@ body:has(.member-theme) .account-menu li button:hover {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Moderation: a photo covered by a label until the viewer chooses to see it. */
+.covered {
+  position: relative;
+  overflow: hidden;
+}
+
+.covered-media {
+  filter: blur(32px);
+  pointer-events: none;
+  user-select: none;
+}
+
+.covered-notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  background: rgb(0 0 0 / 45%);
+  color: #fff;
+}
+
+.covered-notice p {
+  margin: 0;
+}
+
+.covered-notice button {
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 14px;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.covered-entry {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.photo-removed {
+  padding: 48px 16px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.thumb-covered {
+  filter: blur(8px);
+}
+
+.thumb-removed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  font-size: 0.75rem;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+}
+
+.admin-search {
+  margin: 16px 0;
+}
+
+.admin-search input {
+  font: inherit;
+  padding: 4px 8px;
+  min-width: 280px;
+}

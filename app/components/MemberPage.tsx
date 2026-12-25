@@ -29,6 +29,8 @@ import {
 } from "@/lib/photos/urls";
 import CdnBackground from "@/app/components/CdnBackground";
 import CdnImg from "@/app/components/CdnImg";
+import Covered from "@/app/components/Covered";
+import { type Moderation, type ModerationAction, NO_MODERATION, reasonFor } from "@/lib/moderation";
 
 /** Formats a YYYY-MM-DD calendar date, e.g. "October 14, 2026". It's a date, not an instant. */
 export function formatDay(date: string) {
@@ -88,6 +90,10 @@ export type MemberPageProps = {
   uploader?: MemberRef | null;
   /** The token that counts a view of the center photo; null when the viewer is its owner. */
   viewToken?: string | null;
+  /** What moderation labels do to the center photo. */
+  photoModeration?: Moderation;
+  /** What moderation labels do to each rail photo, by record key. */
+  railModeration?: Record<string, ModerationAction>;
 };
 
 export default function MemberPage(props: MemberPageProps) {
@@ -163,9 +169,18 @@ export default function MemberPage(props: MemberPageProps) {
                     <Link
                       href={storedPhotoPath(owner, p)}
                       aria-current={p.rkey === photo?.rkey ? "page" : undefined}
-                      aria-label={p.record.alt ? undefined : `Photo from ${formatShortDay(p.record.displayDate)}`}
+                      aria-label={railLabel(p, props.railModeration?.[p.rkey] ?? "none")}
                     >
-                      <CdnImg src={thumbnailUrl(owner.did, p.record.image.ref.toString())} alt={p.record.alt ?? ""} loading="lazy" />
+                      {props.railModeration?.[p.rkey] === "hide" ? (
+                        <span className="thumb-removed">Removed</span>
+                      ) : (
+                        <CdnImg
+                          className={props.railModeration?.[p.rkey] === "blur" ? "thumb-covered" : undefined}
+                          src={thumbnailUrl(owner.did, p.record.image.ref.toString())}
+                          alt={props.railModeration?.[p.rkey] === "blur" ? "" : (p.record.alt ?? "")}
+                          loading="lazy"
+                        />
+                      )}
                     </Link>
                     <time className="date" dateTime={p.record.displayDate}>
                       {formatShortDay(p.record.displayDate)}
@@ -298,8 +313,10 @@ function CenterPhoto({
   canAdd,
   uploader,
   viewToken,
+  photoModeration = NO_MODERATION,
 }: MemberPageProps & { photo: StoredPhoto }) {
   const { record } = photo;
+  const removed = photoModeration.action === "hide";
   const bskyUrl = blueskyPostUrl(record.post.uri);
   const permalink = storedPhotoPath(owner, photo);
   return (
@@ -322,13 +339,29 @@ function CenterPhoto({
         )}
       </nav>
 
-      <CdnImg
-        className="photo"
-        src={imageUrl(owner.did, record.image.ref.toString())}
-        alt={record.alt ?? ""}
-        width={record.aspectRatio?.width}
-        height={record.aspectRatio?.height}
-      />
+      {removed ? (
+        <div className="photo-removed">
+          <p>This photo was removed because Bluesky&apos;s moderators took action on it.</p>
+        </div>
+      ) : photoModeration.action === "blur" ? (
+        <Covered reason={reasonFor(photoModeration.values)}>
+          <CdnImg
+            className="photo"
+            src={imageUrl(owner.did, record.image.ref.toString())}
+            alt={record.alt ?? ""}
+            width={record.aspectRatio?.width}
+            height={record.aspectRatio?.height}
+          />
+        </Covered>
+      ) : (
+        <CdnImg
+          className="photo"
+          src={imageUrl(owner.did, record.image.ref.toString())}
+          alt={record.alt ?? ""}
+          width={record.aspectRatio?.width}
+          height={record.aspectRatio?.height}
+        />
+      )}
 
       <div className="photo-util">
         <p>
@@ -363,20 +396,30 @@ function CenterPhoto({
             </>
           )}
         </p>
-        {record.caption && <h2 className="caption">{record.caption}</h2>}
+        {record.caption && !removed && <h2 className="caption">{record.caption}</h2>}
       </div>
 
-      <Guestbook
-        guestbook={guestbook ?? EMPTY_GUESTBOOK}
-        ownerDid={owner.did}
-        rkey={photo.rkey}
-        bskyUrl={bskyUrl}
-        signedIn={signedIn}
-        isOwner={isOwner}
-        signBlocked={signBlocked ?? null}
-      />
+      {!removed && (
+        <Guestbook
+          guestbook={guestbook ?? EMPTY_GUESTBOOK}
+          ownerDid={owner.did}
+          rkey={photo.rkey}
+          bskyUrl={bskyUrl}
+          signedIn={signedIn}
+          isOwner={isOwner}
+          signBlocked={signBlocked ?? null}
+        />
+      )}
     </>
   );
+}
+
+/** A rail link's name: covered and removed photos say so (their alt text isn't shown); others use their alt text. */
+function railLabel(p: StoredPhoto, action: ModerationAction): string | undefined {
+  const day = formatShortDay(p.record.displayDate);
+  if (action === "hide") return `Removed photo from ${day}`;
+  if (action === "blur") return `Covered photo from ${day}`;
+  return p.record.alt ? undefined : `Photo from ${day}`;
 }
 
 function NoPhotos({ isOwner, postHref }: { isOwner: boolean; postHref: string | null }) {

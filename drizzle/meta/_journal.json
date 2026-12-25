@@ -169,6 +169,13 @@
       "when": 1798084605960,
       "tag": "0023_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798170338913,
+      "tag": "0024_moderation_labels",
+      "breakpoints": true
     }
   ]
 }

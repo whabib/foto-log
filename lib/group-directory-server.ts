@@ -38,7 +38,7 @@ export async function groupDirectory(
   viewerDid: string | null,
 ): Promise<{ groups: DirectoryGroup[]; total: number }> {
   const pool = await getPool();
-  const visible = `NOT EXISTS (SELECT 1 FROM banned_member b WHERE b.did = g.did)`;
+  const visible = `NOT EXISTS (SELECT 1 FROM unlisted_member b WHERE b.did = g.did)`;
   const [{ rows }, { rows: totals }] = await Promise.all([
     pool.query<{
       did: string;
@@ -67,6 +67,7 @@ export async function groupDirectory(
        LEFT JOIN LATERAL (
          SELECT rkey, image_cid, alt, created_at FROM photo_index
          WHERE did = g.did AND created_at <= now() + interval '5 minutes'
+           AND NOT EXISTS (SELECT 1 FROM flagged_photo f WHERE f.did = photo_index.did AND f.rkey = photo_index.rkey)
          ORDER BY created_at DESC LIMIT 1
        ) p ON true
        WHERE ${visible}

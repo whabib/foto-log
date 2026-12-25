@@ -12,6 +12,8 @@ import { getMemberImages } from "@/lib/member-profile-server";
 import { pickShownProfile } from "@/lib/member-profile";
 import { fallbackProfile, shownAvatars } from "@/lib/shown-profile-server";
 import { getMemberSettings } from "@/lib/member-settings-server";
+import { accountModeration, photosModeration } from "@/lib/moderation-server";
+import { NO_MODERATION } from "@/lib/moderation";
 import { getGroup, isGroupPostBy, memberCount, membership, type Group, type MembershipStatus } from "@/lib/groups-server";
 import { resolveActor } from "@/lib/identity";
 import { isValidDateKey, parsePhotoRecordKey, photoRecordKey } from "@/lib/photo-record";
@@ -45,8 +47,13 @@ export type ShownAbout = { html: string; source: "foto-log" | "bio" };
 export const loadMemberPage = cache(async (actorParam: string, date?: string) => {
   const key = date === undefined ? null : keyForSegment(date);
   if (date !== undefined && !key) return null;
-  const owner = await resolveMemberPage(actorParam, date ? `/${date}` : "");
+  const owner = await resolveMemberPage(actorParam, date ? `/${date}` : "", true);
   if (!owner) return null;
+  const removed = await accountModeration(owner.did);
+  if (removed.action === "hide") {
+    // Only a notice: none of the fotolog's photos, text or images.
+    return { removed: true as const, owner, values: removed.values, signedIn: (await getCurrentUser()) !== null };
+  }
 
   const [recent, dayPhoto, settings, profile, user, images, group] = await Promise.all([
     listPhotos(owner, { limit: RECENT_PHOTOS }),
@@ -80,6 +87,20 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   // Only members can be added; anyone else gets an invite instead.
   const ownerIsMember = onList ? isMember(owner.did) : null;
   const guestbook = photo ? await withAuthorNames(await getGuestbook(owner.did, photo.record.post.uri)) : null;
+  // Labels on the center photo and the rail's photos (their posts, records and the account).
+  const shownPhotos = [...(photo ? [photo] : []), ...rail];
+  // If labels can't be read, the page fails rather than showing a photo that may be removed.
+  const moderation = await photosModeration(
+    shownPhotos.map((p) => ({
+      did: owner.did,
+      postUri: p.record.post.uri,
+      postCid: p.record.post.cid,
+      recordUri: p.uri,
+      recordCid: p.cid,
+    })),
+  );
+  const photoModeration = photo ? (moderation.get(photo.uri) ?? NO_MODERATION) : NO_MODERATION;
+  const railModeration = Object.fromEntries(rail.map((p) => [p.rkey, moderation.get(p.uri)?.action ?? "none"]));
   // Why the viewer can't sign an open guestbook, if they can't.
   const signBlocked =
     guestbook && user && !guestbook.closed && !(await mayReply(guestbook, owner.did, user.did))
@@ -102,7 +123,10 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
   const about: ShownAbout | null = shown.about ? { html: renderAbout(shown.about), source: shown.about.source } : null;
   const isOwner = user?.did === owner.did;
   return {
+    removed: false as const,
     owner,
+    photoModeration,
+    railModeration,
     onViewerList,
     canAdd,
     guestbook,
@@ -115,8 +139,8 @@ export const loadMemberPage = cache(async (actorParam: string, date?: string) =>
     older,
     newer,
     isOwner,
-    // The owner's own visits don't count as views.
-    viewToken: photo && !isOwner ? issueViewToken(owner.did, photo.rkey) : null,
+    // The owner's own visits don't count as views, and neither do views of a removed photo.
+    viewToken: photo && !isOwner && photoModeration.action !== "hide" ? issueViewToken(owner.did, photo.rkey) : null,
     signedIn: user !== null,
     signBlocked,
     group: groupInfo,
@@ -178,3 +202,4 @@ async function withAuthorNames(guestbook: Guestbook): Promise<Guestbook> {
     }));
   return { ...guestbook, entries: named(guestbook.entries) };
 }
+
