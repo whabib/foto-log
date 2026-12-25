@@ -27,6 +27,8 @@ import { log } from "@/lib/log";
 import { TtlCache } from "@/lib/ttl-cache";
 
 const CURSOR_KEY = "label_cursor";
+/** app_state: how many times the stream has started its numbering over, so a lookup can tell if it did meanwhile. */
+const RESETS_KEY = "label_resets";
 /** How long one run may read the label stream. */
 const STREAM_MS = 20_000;
 /** How long the stream may take to connect. */
@@ -54,8 +56,17 @@ function labelKey(l: { uri: string; val: string; cid?: string | null }): string 
  * stored. Labels about anyone else are dropped. Returns how many were saved.
  */
 export async function applyLabels(labels: Label[]): Promise<number> {
-  if (labels.length === 0) return 0;
-  const db = await getDb();
+  const { applied, removed } = await saveLabels(await getDb(), labels);
+  for (const uri of removed) await dropCachedImages(uri);
+  return applied;
+}
+
+type Tx = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
+
+/** applyLabels without its cache clearing, so it can run in a transaction: `removed` is what to clear once it's committed. */
+async function saveLabels(db: Pick<Tx, "select" | "insert">, labels: Label[]): Promise<{ applied: number; removed: Set<string> }> {
+  const removed = new Set<string>();
+  if (labels.length === 0) return { applied: 0, removed };
   const dids = [...new Set(labels.map((l) => l.subjectDid))];
   const known = new Set(
     (await db.select({ did: member.did }).from(member).where(inArray(member.did, dids))).map((m) => m.did),
@@ -87,10 +98,10 @@ export async function applyLabels(labels: Label[]): Promise<number> {
         setWhere: sql`${moderationLabel.cts} <= ${l.cts}`,
       })
       .returning({ uri: moderationLabel.uri });
-    if (changed.length > 0 && !l.neg && actionForValue(l.val) === "hide") await dropCachedImages(l.uri);
+    if (changed.length > 0 && !l.neg && actionForValue(l.val) === "hide") removed.add(l.uri);
     applied++;
   }
-  return applied;
+  return { applied, removed };
 }
 
 /**
@@ -305,23 +316,24 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
     // The saved cursor means nothing in the new numbering. Without one, the
     // next run starts from now, and the lookups fill in what came before.
     // The cursor goes first, so a lookup already under way either finishes
-    // before this or can't save (saveLookup).
+    // before this or can't save (savingLookup).
     await db.transaction(async (tx) => {
       await tx.delete(appState).where(eq(appState.key, CURSOR_KEY));
-      // The labeler may have gone back to an older copy of its data, with
-      // labels active again that were lifted since. The rows stay, so their
-      // subjects are looked up, but any label now replaces them.
       await tx
-        .update(moderationLabel)
-        .set({ cts: new Date(0) })
-        .where(and(eq(moderationLabel.src, BSKY_MODERATION_DID), eq(moderationLabel.neg, true)));
+        .insert(appState)
+        .values({ key: RESETS_KEY, value: "1" })
+        .onConflictDoUpdate({ target: appState.key, set: { value: sql`(${appState.value}::int + 1)::text`, updatedAt: new Date() } });
+      // The labeler may have gone back to an older copy of its data, with
+      // labels active again that were lifted or had expired since. The rows
+      // stay in force until the lookups, but any label now replaces them.
+      await tx.update(moderationLabel).set({ cts: new Date(0) }).where(eq(moderationLabel.src, BSKY_MODERATION_DID));
       await tx.update(member).set(lookUpAgain);
     });
     read.cursor = null;
   } else if (read.cursor !== null && read.cursor !== saved) await writeState(CURSOR_KEY, String(read.cursor));
   let looked = 0;
   let lookupsFailed = 0;
-  if (read.cursor !== null) ({ looked, failed: lookupsFailed } = await lookUpPending(Date.now() + LOOKUP_MS, read.cursor));
+  if (read.cursor !== null) ({ looked, failed: lookupsFailed } = await lookUpPending(Date.now() + LOOKUP_MS));
   const [{ n }] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(member)
@@ -335,13 +347,13 @@ export async function catchUpLabels(): Promise<LabelCatchUp> {
  * the rest of the run, so one can't hold up the others, and logged as an
  * ERROR the label alert matches.
  */
-async function lookUpPending(deadline: number, since: number): Promise<{ looked: number; failed: number }> {
+async function lookUpPending(deadline: number): Promise<{ looked: number; failed: number }> {
   const db = await getDb();
   let looked = 0;
   const failed: string[] = [];
   while (Date.now() < deadline) {
     const batch = await db
-      .select({ did: member.did, after: member.labelsLookupAfter })
+      .select({ did: member.did })
       .from(member)
       .where(
         and(
@@ -354,13 +366,10 @@ async function lookUpPending(deadline: number, since: number): Promise<{ looked:
       .orderBy(sql`random()`)
       .limit(10);
     if (batch.length === 0) break;
-    for (const { did, after } of batch) {
+    for (const { did } of batch) {
       if (Date.now() >= deadline) break;
       try {
-        if (await lookUpLabels(did, deadline, after, since)) {
-          await saveLookup(did, since, { labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true });
-          looked++;
-        }
+        if (await lookUpLabels(did, deadline)) looked++;
       } catch (err) {
         failed.push(did);
         log.error("Moderation labels: a member's lookup failed", { did, err });
@@ -379,18 +388,15 @@ async function lookUpPending(deadline: number, since: number): Promise<{ looked:
  */
 export async function checkNewMemberLabels(did: string): Promise<void> {
   try {
-    const cursor = await readState(CURSOR_KEY);
-    if (cursor === null) return;
+    if ((await readState(CURSOR_KEY)) === null) return;
     const db = await getDb();
     const [row] = await db
-      .select({ backfilledAt: member.backfilledAt, after: member.labelsLookupAfter })
+      .select({ backfilledAt: member.backfilledAt })
       .from(member)
       .where(and(eq(member.did, did), isNull(member.labelsCheckedAt)))
       .limit(1);
     if (!row?.backfilledAt) return;
-    if (await lookUpLabels(did, Date.now() + LOOKUP_MS, row.after, Number(cursor))) {
-      await saveLookup(did, Number(cursor), { labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true });
-    }
+    await lookUpLabels(did, Date.now() + LOOKUP_MS);
   } catch (err) {
     log.warn("Couldn't look up a new member's moderation labels; the index run will", { did, err });
   }
@@ -455,31 +461,39 @@ async function queryLabels(subjects: string[], deadline: number): Promise<Label[
 class LookupDeadline extends Error {}
 
 /**
- * Saves a lookup's progress or result, unless the label stream started its
- * numbering over since it began (the cursor is gone, or lower): every member
- * is to be looked up again then. Holds the cursor row, so catchUpLabels's
- * reset waits for this and then undoes it.
+ * Runs one of a lookup's writes in a transaction, unless the label stream
+ * started its numbering over since the lookup began, at `resets`: every
+ * member is to be looked up again then. Holds the cursor row, so
+ * catchUpLabels's reset waits for this and then undoes it.
  */
-async function saveLookup(did: string, since: number, set: Partial<typeof member.$inferInsert>): Promise<void> {
+async function savingLookup<T>(resets: string | null, write: (tx: Tx) => Promise<T>): Promise<T> {
   const db = await getDb();
-  await db.transaction(async (tx) => {
-    const [row] = await tx.select({ value: appState.value }).from(appState).where(eq(appState.key, CURSOR_KEY)).for("share");
-    if (!row || Number(row.value) < since) throw new Error("The label stream started over during this lookup");
-    await tx.update(member).set(set).where(eq(member.did, did));
+  return db.transaction(async (tx) => {
+    const [cursor] = await tx.select({ key: appState.key }).from(appState).where(eq(appState.key, CURSOR_KEY)).for("share");
+    const [row] = await tx.select({ value: appState.value }).from(appState).where(eq(appState.key, RESETS_KEY));
+    if (!cursor || (row?.value ?? null) !== resets) throw new Error("The label stream started over during this lookup");
+    return write(tx);
   });
 }
 
 /**
  * Looks up the current labels on a member's account and photos, from
- * just past subject `after`, and saves them. Labels saved before the lookup that
+ * where the last lookup stopped, and saves them. Labels saved before the lookup that
  * it no longer returns are negated, so this also catches up on removals the
- * stream missed. Saves its progress after each batch; returns true once
- * every subject is done, false if `deadline` came first. `since` is the
- * stream's cursor when the lookup started.
+ * stream missed. Saves its progress after each batch; marks the member
+ * checked and returns true once every subject is done, or returns false if
+ * `deadline` came first.
  */
-export async function lookUpLabels(did: string, deadline: number, after: string | null, since: number): Promise<boolean> {
-  const subjects = (await subjectsFor(did)).filter((s) => after === null || s > after);
+export async function lookUpLabels(did: string, deadline: number): Promise<boolean> {
+  // Before anything else is read, so a reset after this is noticed.
+  const resets = await readState(RESETS_KEY);
   const db = await getDb();
+  const [row] = await db.select({ after: member.labelsLookupAfter }).from(member).where(eq(member.did, did)).limit(1);
+  if (!row) return false;
+  const { after } = row;
+  const subjects = (await subjectsFor(did)).filter((s) => after === null || s > after);
+  const saveMember = (set: Partial<typeof member.$inferInsert>) =>
+    savingLookup(resets, (tx) => tx.update(member).set(set).where(eq(member.did, did)));
   for (let i = 0; i < subjects.length; i += QUERY_BATCH) {
     const batch = subjects.slice(i, i + QUERY_BATCH);
     const [{ start }] = (await db.execute<{ start: string | Date }>(sql`SELECT now() AS start`)).rows;
@@ -491,36 +505,41 @@ export async function lookUpLabels(did: string, deadline: number, after: string 
       throw err;
     }
     const current = new Set(labels.filter((l) => !l.neg).map(labelKey));
-    await applyLabels(labels);
-    // Saved before this lookup and not returned by it: no longer active.
-    const stale = await db
-      .select({ uri: moderationLabel.uri, val: moderationLabel.val, cid: moderationLabel.cid })
-      .from(moderationLabel)
-      .where(
-        and(
-          eq(moderationLabel.src, BSKY_MODERATION_DID),
-          inArray(moderationLabel.uri, batch),
-          eq(moderationLabel.neg, false),
-          lt(moderationLabel.receivedAt, new Date(start)),
-        ),
-      );
-    for (const s of stale) {
-      if (current.has(labelKey(s))) continue;
-      await db
-        .update(moderationLabel)
-        .set({ neg: true, receivedAt: sql`now()` })
+    const removed = await savingLookup(resets, async (tx) => {
+      const saved = await saveLabels(tx, labels);
+      // Saved before this lookup and not returned by it: no longer active.
+      const stale = await tx
+        .select({ uri: moderationLabel.uri, val: moderationLabel.val, cid: moderationLabel.cid })
+        .from(moderationLabel)
         .where(
           and(
             eq(moderationLabel.src, BSKY_MODERATION_DID),
-            eq(moderationLabel.uri, s.uri),
-            eq(moderationLabel.val, s.val),
-            sql`${moderationLabel.cid} IS NOT DISTINCT FROM ${s.cid}`,
+            inArray(moderationLabel.uri, batch),
+            eq(moderationLabel.neg, false),
             lt(moderationLabel.receivedAt, new Date(start)),
           ),
         );
-    }
-    await saveLookup(did, since, { labelsLookupAfter: batch[batch.length - 1] });
+      for (const s of stale) {
+        if (current.has(labelKey(s))) continue;
+        await tx
+          .update(moderationLabel)
+          .set({ neg: true, receivedAt: sql`now()` })
+          .where(
+            and(
+              eq(moderationLabel.src, BSKY_MODERATION_DID),
+              eq(moderationLabel.uri, s.uri),
+              eq(moderationLabel.val, s.val),
+              sql`${moderationLabel.cid} IS NOT DISTINCT FROM ${s.cid}`,
+              lt(moderationLabel.receivedAt, new Date(start)),
+            ),
+          );
+      }
+      return saved.removed;
+    });
+    for (const uri of removed) await dropCachedImages(uri);
+    await saveMember({ labelsLookupAfter: batch[batch.length - 1] });
   }
+  await saveMember({ labelsCheckedAt: new Date(), labelsLookupAfter: null, labelsLookedUp: true });
   return true;
 }
 
