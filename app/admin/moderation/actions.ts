@@ -4,15 +4,20 @@ import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/admin-server";
 import { getCurrentUser } from "@/lib/auth";
 import { forgetBlobAccess } from "@/lib/blob-proxy-server";
-import { resolveActor } from "@/lib/identity";
+import { looksLikeName } from "@/lib/fotolog-name";
+import { didForName } from "@/lib/fotolog-name-server";
+import { parseHideTarget } from "@/lib/hide-target";
+import { type Actor, resolveActor } from "@/lib/identity";
 import { labelSubject } from "@/lib/moderation";
 import { clearOverride, setOverride } from "@/lib/moderation-server";
 import { log } from "@/lib/log";
+import { fetchPhoto } from "@/lib/photos/server";
 
 export type OverrideChange = "show" | "hide" | "clear";
 export type OverrideResult = { ok: true } | { ok: false; message: string };
 
 const NOTE_MAX = 300;
+const HIDE_HELP = "Paste a link to a fotolog, photo or Bluesky post, or enter an @name, DID or at:// address.";
 
 /** Admins only: shows a labeled subject anyway, hides it, or goes back to following its labels. */
 export async function changeOverride(subject: string, change: OverrideChange, note = ""): Promise<OverrideResult> {
@@ -35,14 +40,34 @@ export async function changeOverride(subject: string, change: OverrideChange, no
   return { ok: true };
 }
 
-/** Admins only: hides an account (by handle or DID) or a record (by at:// URI) that may have no labels. */
+/**
+ * Admins only: hides what `input` names (see parseHideTarget), whether or
+ * not it has labels: an account, a photo or a post.
+ */
 export async function hideSubject(input: string, note = ""): Promise<OverrideResult> {
   const user = await getCurrentUser();
   if (!user || !(await isAdmin(user.did))) return { ok: false, message: "Only admins can do that." };
-  const text = typeof input === "string" ? input.trim() : "";
-  if (labelSubject(text)) return changeOverride(text, "hide", note);
-  const handle = text.replace(/^@/, "");
-  const actor = /^[a-z0-9.-]{3,253}$/i.test(handle) ? await resolveActor(handle).catch(() => null) : null;
-  if (!actor) return { ok: false, message: "Enter a handle, a DID, or an at:// address with a DID in it." };
-  return changeOverride(actor.did, "hide", note);
+  const target = typeof input === "string" ? parseHideTarget(input) : null;
+  if (!target) return { ok: false, message: HIDE_HELP };
+  const found = await findActor(target.actor);
+  if (!found) return { ok: false, message: "We couldn't find that account." };
+  if (target.kind === "account") return changeOverride(found.did, "hide", note);
+  const uri = `at://${found.did}/${target.collection}/${target.rkey}`;
+  if (target.photoLink && !(found.actor && (await fetchPhoto(found.actor, target.rkey)))) {
+    return { ok: false, message: `We couldn't find that photo. To hide it anyway, use ${uri}` };
+  }
+  return changeOverride(uri, "hide", note);
+}
+
+/** The account for a DID, handle or Fotolog name. A DID counts even if it can't be resolved now. */
+async function findActor(id: string): Promise<{ did: string; actor: Actor | null } | null> {
+  try {
+    const did = id.startsWith("did:") ? id : looksLikeName(id) ? await didForName(id) : null;
+    const actor = did || !looksLikeName(id) ? await resolveActor(did ?? id) : null;
+    if (actor) return { did: actor.did, actor };
+    return did ? { did, actor: null } : null;
+  } catch (err) {
+    log.warn("Couldn't resolve an account to hide", { id, err });
+    return id.startsWith("did:") ? { did: id, actor: null } : null;
+  }
 }

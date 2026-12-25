@@ -5,18 +5,19 @@ import { getCurrentUser } from "@/lib/auth";
 import { pageParam } from "@/lib/page-param";
 import { ADMIN_PAGE_SIZE, adminMembers, isAdmin } from "@/lib/admin-server";
 import { memberPath } from "@/lib/photos/urls";
+import AdminShell from "./AdminShell";
 import MemberActions from "./MemberActions";
 import ResendConfirmation from "./ResendConfirmation";
 import SignupControls from "./SignupControls";
 import { unconfirmedSignups } from "@/lib/signup-confirm-server";
 import { canCreateAccounts, signupStatus } from "@/lib/signup-server";
 
-export const metadata: Metadata = { title: "Admin · foto-log" };
+export const metadata: Metadata = { title: "Members · Admin · foto-log" };
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 const dateTimeFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
-/** The admin tool: every member, for admins only. */
+/** The admin tool's Members tab: sign-up controls and every member, for admins only. */
 export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -33,14 +34,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const pages = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE));
 
   return (
-    <main className="admin-page">
-      <h1>Admin</h1>
-      <p>
-        <Link href="/admin/reports">Reports</Link>: photo views by photo and by member.
-      </p>
-      <p>
-        <Link href="/admin/moderation">Moderation</Link>: what Bluesky&apos;s moderators have labeled, and overrides.
-      </p>
+    <AdminShell tab="members">
       <h2>Sign-up</h2>
       <p>
         New accounts on pds.foto-log.com, made at <Link href="/signup">foto-log.com/signup</Link>.{" "}
@@ -178,6 +172,6 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
           {page < pages ? <Link href={`/admin?page=${page + 1}`}>Older</Link> : <span />}
         </nav>
       )}
-    </main>
+    </AdminShell>
   );
 }
