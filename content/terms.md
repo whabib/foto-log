@@ -1,6 +1,6 @@
 # Terms of Service
 
-*Last updated: December 11, 2026*
+*Last updated: December 25, 2026*
 
 Welcome to Foto-log, a place to post one photo a day on the open web. These Terms of Service ("Terms") are an agreement between you and Foto-log ("Foto-log", "we", "us"). By using foto-log.com or creating an account on Foto-log's server, you agree to these Terms and to our [Privacy Policy](/privacy). If you don't agree, please don't use Foto-log.
 
@@ -48,9 +48,41 @@ Foto-log is free: you don't pay to use it. Because of that, **we can suspend or 
 
 A ban from Foto-log removes you from foto-log.com. Your content still lives in your own AT Protocol account. If your account is on pds.foto-log.com and we ban you, we may also take down that account, but we'll try to give you a chance to move it to another server first, unless the content is illegal or harmful.
 
+<a id="copyright"></a>
+
 ## Copyright complaints
 
-If you believe something on Foto-log infringes your copyright, email us at [abuse@foto-log.com](mailto:abuse@foto-log.com) with a description of the work, where it appears on Foto-log, and your contact information. We'll remove infringing content and ban repeat infringers.
+We respect copyright and follow the Digital Millennium Copyright Act (DMCA). If you believe something on Foto-log infringes your copyright, send a written notice to our designated agent:
+
+- **Name:** Warren Habib, Pointless Enterprises LLC
+- **Email:** [abuse@foto-log.com](mailto:abuse@foto-log.com)
+- **Phone:** [(212) 787-2936](tel:+12127872936)
+
+Our agent is registered with the U.S. Copyright Office. The full listing is in its [directory of designated agents](https://dmca.copyright.gov/osp/), under "Foto-log.com".
+
+**Your notice needs to include:**
+
+- your physical or electronic signature, as the copyright owner or someone authorized to act for them;
+- what copyrighted work you believe was infringed, or a list if there are several;
+- what you want removed, and where it is on Foto-log (a link to the photo or page is best);
+- your address, phone number and email address;
+- a statement that you believe in good faith that the use isn't authorized by the copyright owner, its agent or the law; and
+- a statement that the information in your notice is accurate and, under penalty of perjury, that you're the copyright owner or authorized to act for them.
+
+When we get a valid notice, we'll remove the content from Foto-log or disable access to it, and try to let the person who posted it know. We may share your notice with them.
+
+**If we removed something of yours by mistake,** you can send our agent a written counter-notice. It needs to include:
+
+- your physical or electronic signature;
+- what was removed, and where it was before we removed it;
+- a statement under penalty of perjury that you believe in good faith it was removed because of a mistake or misidentification; and
+- your name, address and phone number, with a statement that you consent to the jurisdiction of the federal district court for your address (or, if you're outside the United States, of any district where Foto-log may be found), and that you'll accept legal papers from the person who sent the notice or their agent.
+
+We'll send your counter-notice to the person who complained. Unless they tell us they've filed a court action to stop you, we'll put the content back 10 to 14 business days after we get it.
+
+**Repeat infringers:** we ban people who repeatedly infringe copyright, and close their accounts on pds.foto-log.com, in appropriate circumstances.
+
+Anyone who knowingly makes a false claim in a notice or counter-notice may be liable for damages.
 
 <a id="sms-terms"></a>
 
