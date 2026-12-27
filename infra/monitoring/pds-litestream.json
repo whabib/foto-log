@@ -1,0 +1,32 @@
+{
+  "displayName": "pds.foto-log.com Litestream keeps failing",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Litestream logged errors for 10 minutes in a row",
+      "conditionThreshold": {
+        "filter": "resource.type=\"gce_instance\" AND metric.type=\"logging.googleapis.com/user/pds-litestream-errors\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "600s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Litestream on foto-log-pds has logged errors in every 5-minute window for 10 minutes, so the continuous copies in gs://foto-log-pds-litestream are probably falling behind. One-off errors (Cloud Storage sometimes returns a 503 that Litestream retries a second later) don't trigger this. Counted by the log-based metric `pds-litestream-errors` (Litestream lines with `level=ERROR`). Check `sudo journalctl -u litestream -n 50` on the VM and Cloud Storage's status. See docs/pds.md, Backups."
+  }
+}

@@ -378,7 +378,12 @@ All three keep a deleted account's data for 30 days at most (Litestream through 
 
 Plus the daily disk snapshot (see [Resources](#resources)). If the disk is lost, Litestream and the key uploads mean losing seconds of data instead of up to a day.
 
-The alert "pds.foto-log.com backups are failing" ([`infra/monitoring/pds-backups.json`](../infra/monitoring/pds-backups.json)) emails when Litestream logs an error or exits, or when `pds-keys-backup`, `pds-backup` or `pds-litestream-prune` fails. Each upload has a deadline (`curl --max-time`), and `pds-keys-backup.service` has `TimeoutStartSec=100`, so a stuck run fails instead of hanging. At most one email an hour.
+Two alerts:
+
+- "pds.foto-log.com backups are failing" ([`infra/monitoring/pds-backups.json`](../infra/monitoring/pds-backups.json)) emails right away when Litestream exits, or when `pds-keys-backup`, `pds-backup` or `pds-litestream-prune` fails. At most one email an hour.
+- "pds.foto-log.com Litestream keeps failing" ([`infra/monitoring/pds-litestream.json`](../infra/monitoring/pds-litestream.json)) emails once when Litestream has logged errors in every 5-minute window for 10 minutes, and again when it recovers. It counts them with the log-based metric `pds-litestream-errors`, made with `gcloud logging metrics create pds-litestream-errors --project=foto-log-app --log-filter='resource.type="gce_instance" AND logName="projects/foto-log-app/logs/syslog" AND jsonPayload.message:"litestream[" AND jsonPayload.message:"level=ERROR"'`. A single error doesn't count: on 2026-12-27 at 10:55 UTC, Cloud Storage returned one 503, Litestream retried a second later, and the old alert emailed about it.
+
+Each upload has a deadline (`curl --max-time`), and `pds-keys-backup.service` has `TimeoutStartSec=100`, so a stuck run fails instead of hanging.
 
 ### Litestream
 
