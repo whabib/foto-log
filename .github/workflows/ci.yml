@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   check:
+    name: Lint, tests and build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
