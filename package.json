@@ -15,12 +15,12 @@
     "db:up": "docker compose up -d db"
   },
   "dependencies": {
-    "@atproto-labs/fetch-node": "^0.4.0",
-    "@atproto/api": "^0.23.1",
-    "@atproto/jwk-jose": "^0.2.4",
-    "@atproto/lexicon": "^0.7.16",
-    "@atproto/oauth-client-node": "^0.5.9",
-    "@atproto/syntax": "^0.7.6",
+    "@atproto-labs/fetch-node": "^0.7.0",
+    "@atproto/api": "^0.35.0",
+    "@atproto/jwk-jose": "^0.3.0",
+    "@atproto/lexicon": "^0.7.25",
+    "@atproto/oauth-client-node": "^0.7.0",
+    "@atproto/syntax": "^0.8.0",
     "@google-cloud/cloud-sql-connector": "^1.12.0",
     "@google-cloud/pubsub": "^6.5.0",
     "cborg": "^7.0.1",
@@ -36,8 +36,8 @@
     "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "@atproto/lex-cli": "^0.10.15",
-    "@atproto/oauth-scopes": "^0.5.13",
+    "@atproto/lex-cli": "^0.10.25",
+    "@atproto/oauth-scopes": "^0.6.0",
     "@types/node": "^24.19.1",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",

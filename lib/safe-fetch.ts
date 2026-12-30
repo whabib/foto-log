@@ -1,12 +1,26 @@
 import "server-only";
-import { safeFetchWrap } from "@atproto-labs/fetch-node";
+import { createSafeFetch } from "@atproto-labs/fetch-node";
 
-const safeFetch = safeFetchWrap({
+const safeFetch = createSafeFetch({
   // Blocks loopback, private and link-local destinations at connection time.
   ssrfProtection: true,
   allowIpHost: false,
   responseMaxSize: 1024 * 1024,
   timeout: 8000,
+});
+
+/**
+ * For the OAuth client, which uses it for server metadata, token requests and
+ * signed-in calls to members' PDSes. Those calls include image uploads of up
+ * to 1 MB, hence the longer timeout. The client sets its own redirect mode and
+ * a PDS may use any port, but every hop must still be a public https address.
+ */
+export const oauthSafeFetch = createSafeFetch({
+  ssrfProtection: true,
+  allowImplicitRedirect: true,
+  allowCustomPort: true,
+  responseMaxSize: 5 * 1024 * 1024,
+  timeout: 60_000,
 });
 
 /**
@@ -35,12 +49,14 @@ export function postToPds(url: URL, body: unknown, headers: Record<string, strin
 
 // Same protections, with room for image blobs (see MAX_BLOB_BYTES) and a
 // little more time to download them.
-const safeBlobFetch = safeFetchWrap({
+const safeBlobFetch = createSafeFetch({
   ssrfProtection: true,
   allowIpHost: false,
   responseMaxSize: 5 * 1024 * 1024,
   timeout: 15000,
 });
+
+type BlobFetcher = (url: URL, init: RequestInit) => Promise<Response>;
 
 /** Redirects a blob fetch may follow. */
 const MAX_BLOB_REDIRECTS = 2;
@@ -53,7 +69,7 @@ const MAX_BLOB_REDIRECTS = 2;
  * callers check the bytes against the blob's CID, so where they came from
  * doesn't matter.
  */
-export async function fetchBlobFromPds(url: URL, fetcher: typeof safeBlobFetch = safeBlobFetch): Promise<Response> {
+export async function fetchBlobFromPds(url: URL, fetcher: BlobFetcher = safeBlobFetch): Promise<Response> {
   let current = url;
   for (let hops = 0; ; hops++) {
     const res = await fetcher(current, { redirect: "manual", cache: "no-store" });

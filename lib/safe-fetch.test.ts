@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchBlobFromPds, fetchFromPds } from "./safe-fetch";
+import { fetchBlobFromPds, fetchFromPds, oauthSafeFetch } from "./safe-fetch";
 
 describe("fetchFromPds", () => {
   it.each([
@@ -10,6 +10,25 @@ describe("fetchFromPds", () => {
     "https://localhost/xrpc/x",
   ])("refuses internal destination %s", async (url) => {
     await expect(fetchFromPds(new URL(url))).rejects.toThrow();
+  });
+});
+
+describe("oauthSafeFetch", () => {
+  it.each([
+    ["https://127.0.0.1/", /non-unicast/],
+    ["https://127.0.0.1:8443/", /non-unicast/],
+    ["https://169.254.169.254/", /non-unicast/],
+    ["https://10.0.0.1/", /non-unicast/],
+    ["https://[::1]/", /non-unicast/],
+    ["https://localhost/", /not a public domain/],
+    ["http://1.1.1.1/", /protocol/],
+  ])("refuses %s", async (url, reason) => {
+    const err = await oauthSafeFetch(url).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    // Refused by policy, not just a failed connection.
+    expect(`${err?.message} ${(err?.cause as Error | undefined)?.message}`).toMatch(reason);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   type OAuthClientMetadataInput,
 } from "@atproto/oauth-client-node";
 import { baseUrl, isProduction, secret } from "@/lib/config";
+import { oauthSafeFetch } from "@/lib/safe-fetch";
 import { CLIENT_SCOPE, SCOPE_TIERS } from "./scopes";
 import { requestLock, sessionStore, stateStore } from "./stores";
 
@@ -45,6 +46,7 @@ async function createClient(): Promise<NodeOAuthClient> {
     stateStore,
     sessionStore,
     requestLock,
+    safeFetch: oauthSafeFetch,
   });
 }
 
