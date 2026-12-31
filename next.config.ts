@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  // We don't use next/image, but Next's built-in image resizer (/_next/image)
+  // is on by default and would process members' images from /api/blob, so it's
+  // turned off.
+  images: { unoptimized: true },
   // The FAQ, privacy and terms pages read their Markdown at request time.
   outputFileTracingIncludes: {
     "/faq": ["./content/**/*"],
