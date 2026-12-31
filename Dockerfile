@@ -4,7 +4,7 @@
 # a `docker login dhi.io`). The -dev variant has a shell and npm, for
 # building. The runtime variant has neither and runs as a non-root user.
 # Tags rather than digests, so every build picks up the latest patched base.
-ARG NODE_TAG=24-alpine3.23
+ARG NODE_TAG=26-alpine3.23
 
 FROM dhi.io/node:${NODE_TAG}-dev AS deps
 WORKDIR /app

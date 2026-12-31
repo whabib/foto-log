@@ -20,7 +20,7 @@ foto-log keeps the same one-photo-a-day rhythm, but posts are stored as records 
 
 ## Development
 
-Needs Node 24 and Docker.
+Needs Node 26 and Docker.
 
 ```sh
 npm install
